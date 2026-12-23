@@ -1,0 +1,12 @@
+{
+  "name": "screenproof",
+  "description": "Test apps with Maestro and get a marked-up PDF report.",
+  "owner": { "name": "Eper Gaboni", "url": "https://epergaboni.com" },
+  "plugins": [
+    {
+      "name": "screenproof",
+      "source": "./",
+      "description": "Run Maestro tests on Android, iOS and web, find layout faults on every screen, mark them in red, and write a PDF report."
+    }
+  ]
+}

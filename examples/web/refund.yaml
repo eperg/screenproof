@@ -1,0 +1,8 @@
+# This test fails on purpose: the demo shop has no refund button.
+url: http://127.0.0.1:8123/shop.html
+name: Ask for a refund
+---
+- launchApp
+- tapOn: "Add sencha"
+- assertVisible:
+    text: "Ask for a refund"

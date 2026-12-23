@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en-GB">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Harbour Tea</title>
+<!-- A demo shop. Four layout faults are here on purpose, so ScreenProof has something to find. -->
+<style>
+  body { font: 18px/1.5 system-ui, sans-serif; margin: 0; background: #f6f3ec; color: #22302c; overflow-x: hidden }
+  header { background: #1f4d43; color: #fff; padding: 18px 40px; display: flex; gap: 24px; align-items: center }
+  h1 { font-size: 26px; margin: 0 }
+  main { padding: 28px 40px }
+  .cards { display: flex; gap: 20px }
+  .card { background: #fff; border-radius: 12px; padding: 20px; width: 250px }
+  .name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .price { position: relative; height: 32px }
+  .price span { position: absolute; left: 0; top: 0; white-space: nowrap }
+  .price .was { left: 38px; color: #a33 }
+  .stock { width: 90px; white-space: nowrap }
+  .offer { position: absolute; left: 1010px; top: 128px; white-space: nowrap; font-weight: 700; color: #1f4d43 }
+  button { font: inherit; background: #1f4d43; color: #fff; border: 0; border-radius: 8px; padding: 10px 18px; margin-top: 12px }
+</style>
+<header><h1>Harbour Tea</h1><span>Loose leaf, posted from Whitby</span></header>
+<main>
+  <div class="offer">Free UK delivery over £30</div>
+  <h2>Our teas</h2>
+  <div class="cards">
+    <div class="card"><div class="name">Yorkshire breakfast with malted barley</div><div>£6.50</div><button onclick="add()">Add breakfast tea</button></div>
+    <div class="card"><div class="name">Earl Grey</div><div class="price"><span>£7.25</span><span class="was">Was £9.00</span></div><button onclick="add()">Add Earl Grey</button></div>
+    <div class="card"><div class="name">Green sencha</div><div class="stock">Only four packets left</div><button onclick="add()">Add sencha</button></div>
+  </div>
+  <p id="basket" aria-live="polite"></p>
+  <button id="pay" hidden onclick="done()">Place order</button>
+</main>
+<script>
+  let count = 0;
+  function add() {
+    count += 1;
+    document.getElementById('basket').textContent = `Basket: ${count} item${count === 1 ? '' : 's'}`;
+    document.getElementById('pay').hidden = false;
+  }
+  function done() {
+    document.querySelector('main').innerHTML = '<h2>Thank you</h2><p>Your order is placed.</p>';
+  }
+</script>
+</html>

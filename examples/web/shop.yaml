@@ -1,0 +1,9 @@
+url: http://127.0.0.1:8123/shop.html
+name: Buy a packet of tea
+---
+- launchApp
+- assertVisible: "Our teas"
+- tapOn: "Add Earl Grey"
+- assertVisible: "Basket: 1 item"
+- tapOn: "Place order"
+- assertVisible: "Your order is placed."
