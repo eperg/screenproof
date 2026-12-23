@@ -213,6 +213,6 @@ Maestro does not say which items can be tapped on iOS and web, so the last two c
 
 ## Author
 
-Made by **Eper Gaboni**, [epergaboni.com](https://epergaboni.com).
+Made by **Eper Gaboni**, [epergaboni.com/screenproof](https://epergaboni.com/screenproof/).
 
 Released under the [MIT Licence](LICENSE). The reports use the DejaVu fonts under [their own licence](src/screenproof/fonts/LICENSE-DejaVu.txt). ScreenProof is an independent project and is not affiliated with Maestro or mobile.dev.

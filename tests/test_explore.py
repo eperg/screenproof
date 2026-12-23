@@ -157,7 +157,7 @@ def test_the_reports_say_what_was_not_tried(tmp_path, monkeypatch):
     words = written.build(out, results, out / "r.md").read_text()
     assert "Not tapped, because of what they may do" in words and "Delete account" in words
     page = screenmap.build(results, out / "map.html").read_text()
-    assert page.count("<img") == len(results["screens"])
+    assert page.count("<li>") == len(results["screens"])
 
 
 @pytest.mark.parametrize("name", [

@@ -1,7 +1,7 @@
 {
   "name": "screenproof",
   "description": "Test apps with Maestro and get a marked-up PDF report.",
-  "owner": { "name": "Eper Gaboni", "url": "https://epergaboni.com" },
+  "owner": { "name": "Eper Gaboni", "url": "https://epergaboni.com/screenproof/" },
   "plugins": [
     {
       "name": "screenproof",

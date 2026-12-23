@@ -23,6 +23,10 @@ tbody th small{display:block;font-weight:400;color:var(--grey)}
 .shot:focus-visible{outline:3px solid #1f5fbf}
 .grid{display:flex;flex-wrap:wrap;gap:20px;margin:0;padding:16px;list-style:none}.grid li{width:152px}
 .grid b{display:block;height:36px;overflow:hidden;font-size:12px}
+.full{display:none;position:fixed;inset:0;z-index:9;overflow:auto;padding:16px 24px;background:#fff}
+.full:target{display:block}.full p,.full h2{margin:8px 0}.full a{margin-right:20px}
+.full .shot{display:table;width:auto;margin:12px 0}.full .shot img{width:auto;max-width:100%;max-height:calc(100vh - 150px)}
+.full .shot i{border-width:3px}
 .note{display:block;margin-top:4px;font-size:12px;color:var(--grey)}.bad{color:var(--red);font-weight:600}
 """
 
@@ -34,14 +38,17 @@ def build(results: dict, target: Path) -> Path:
     tests: dict[tuple, list[dict]] = {}
     for test in results["tests"]:
         tests.setdefault((test["file"], test["name"]), []).append(test)
-    parts = [_test(name, runs, names, screens, marks) for (_, name), runs in tests.items()]
+    body = "".join(_test(name, runs, names, screens, marks) for (_, name), runs in tests.items())
+    for screen_id in screens:  # where to go back to, which is the first picture of the screen
+        body = body.replace(f'<a class=shot href="#{screen_id}"', f'<a class=shot id="at-{screen_id}" href="#{screen_id}"', 1)
+    body += "".join(_full(s, marks.get(s["id"], [])) for s in screens.values())
     title = f"{escape(results['app'])} screen map"
     target.write_text(
         f'<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>{title}</title>'
         f'<meta name="viewport" content="width=device-width"><style>{STYLE}</style></head><body><h1>{title}</h1>'
         "<p>Read each row from left to right. Faults are marked in red where they were first seen, "
-        "and counted under each picture. Select a picture to see it in full.</p>"
-        f'{"".join(parts)}</body></html>', encoding="utf-8")
+        "and counted under each picture. Select a picture to see it larger, with its faults listed.</p>"
+        f'{body}</body></html>', encoding="utf-8")
     return target
 
 
@@ -100,16 +107,31 @@ def _cell(step: dict, screen: dict | None, is_same: bool, marks: dict) -> str:
 
 def _shot(step: dict, screen: dict, marks: dict) -> str:
     found = marks.get(screen["id"], [])
-    boxes = "".join(_box(m, screen) for m in found if m["box"])
     count = f", <span class=bad>{len(found)} found</span>" if found else ""
-    return (f'<a class=shot href="{escape(screen["file"])}"><img loading=lazy src="{escape(screen["file"])}" '
-            f'alt="Screen {screen["id"]} after {escape(step["label"])}">{boxes}</a>'
+    return (f'<a class=shot href="#{screen["id"]}">{_picture(screen, found, step["label"])}</a>'
             f"<span class=note>{screen['id']}{count}</span>")
+
+
+def _picture(screen: dict, found: list[dict], label: str) -> str:
+    boxes = "".join(_box(m, screen) for m in found if m["box"])
+    return (f'<img loading=lazy src="{escape(screen["file"])}" alt="Screen {screen["id"]} after {escape(label)}">{boxes}')
+
+
+def _full(screen: dict, found: list[dict]) -> str:
+    """The larger view of a screen, which shows when its picture is selected."""
+    faults = "".join(f"<p class=bad>{escape(_title(m))}</p>" for m in found) or "<p>No faults found on this screen.</p>"
+    return (f'<section class=full id="{screen["id"]}"><a href="#at-{screen["id"]}">Back to the map</a>'
+            f'<a href="{escape(screen["file"])}">Picture without marks</a>'
+            f'<div class=shot>{_picture(screen, found, screen["step"])}</div>'
+            f'<h2>{screen["id"]}, after {escape(screen["step"])}</h2>{faults}</section>')
+
+
+def _title(mark: dict) -> str:
+    return f"{mark['title']}: {mark['text']}" if mark["text"] else mark["title"]
 
 
 def _box(mark: dict, screen: dict) -> str:
     x1, y1, x2, y2 = mark["box"]
     wide, high = screen["width"] / 100, screen["height"] / 100
-    label = escape(f"{mark['title']}: {mark['text']}" if mark["text"] else mark["title"])
-    return (f'<i title="{label}" style="left:{x1 / wide:.2f}%;top:{y1 / high:.2f}%;'
+    return (f'<i title="{escape(_title(mark))}" style="left:{x1 / wide:.2f}%;top:{y1 / high:.2f}%;'
             f'width:{(x2 - x1) / wide:.2f}%;height:{(y2 - y1) / high:.2f}%"></i>')
