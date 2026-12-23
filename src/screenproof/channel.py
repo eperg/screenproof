@@ -146,6 +146,12 @@ def is_risky_place(address: str) -> bool:
     return bool(RISKY_PLACE.search(address)) and not PICTURES_AND_CODE.search(re.split("[?#]", address)[0])
 
 
+def _is_from_extension(asked: dict) -> bool:
+    """Whether Chrome's own extensions asked, such as the one for reading documents offline."""
+    return any(name.lower() in ("origin", "referer") and value.startswith("chrome-extension://")
+               for name, value in asked.get("headers", {}).items())
+
+
 def _same_page(one: str, other: str) -> bool:
     a, b = urlsplit(one), urlsplit(other)
     return (origin(one), a.path or "/", a.query) == (origin(other), b.path or "/", b.query)
@@ -345,7 +351,7 @@ class Channel:
             return
         if self._fence.leaves(kind, asked["url"], is_main):
             self.has_left, self.led_to = True, origin(asked["url"])
-        else:
+        elif not _is_from_extension(asked):  # which is stopped too, but is not the site's doing
             self.refused.append(f"{asked['method']} {urlsplit(asked['url']).path}")
             self._refused_at = time.monotonic()
         self._tell("Fetch.failRequest", session, requestId=number, errorReason="Aborted")

@@ -694,3 +694,12 @@ def test_a_sandboxed_frame_opens_no_live_line_on_a_live_site(chrome, site, monke
     time.sleep(0.8)
     page.release()
     assert "GET /frame-ran" in site[1] and "GET /SOCKET" not in site[1]
+
+
+@pytest.mark.parametrize("sender, noted", [("chrome-extension://abc", []), ("http://a.test", ["POST /report"])])
+def test_what_chrome_itself_sends_is_stopped_but_not_blamed_on_the_site(live_page, monkeypatch, sender, noted):
+    told = []
+    monkeypatch.setattr(live_page.windows, "_tell", lambda method, *_a, **_k: told.append(method))
+    live_page.windows._judge({"requestId": "1", "resourceType": "XHR", "request": {
+        "method": "POST", "url": "http://b.test/report", "headers": {"Origin": sender}}}, None)
+    assert told == ["Fetch.failRequest"] and live_page.channel.refused == noted
