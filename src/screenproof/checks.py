@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from PIL import Image
 
 from . import pixels
+from .layers import are_separate_layers, is_in_sideways_list, scroll_areas, visible_box
 from .screen import Box, Element, Screen
 
 ANDROID_TARGET_DP = 48
@@ -60,7 +61,7 @@ def _visible_texts(screen: Screen) -> list[Element]:
     def is_text(e: Element) -> bool:
         words = e.text or (e.name if screen.platform == "ios" else "")
         return bool(words) and e.is_leaf and e.box.width >= MIN_TEXT_SIZE and e.box.height >= MIN_TEXT_SIZE \
-            and e.box.x1 < screen.width and e.box.x2 > 0 and e.box.y1 < screen.height and e.box.y2 > 0
+            and visible_box(e, screen) is not None
     return [e for e in screen.elements if is_text(e)]
 
 
@@ -73,7 +74,7 @@ def _check_text(e: Element, screen: Screen, image: Image.Image, scale: float) ->
     is_cut_by_scroll = _is_clipped(e, screen)
     if not is_cut_by_scroll and not words.endswith(("…", "...")) and pixels.ends_in_ellipsis(image, box):
         return [Finding("cut-off", words, f'The full text is "{words}", but the screen shows it ending in dots.', box)]
-    if _in_sideways_list(e, screen):
+    if is_in_sideways_list(e, screen):
         return []
     side = _off_side(e, screen, image, box)
     if side:
@@ -95,11 +96,6 @@ def _off_side(e: Element, screen: Screen, image: Image.Image, box: Box) -> str |
     return None
 
 
-def _in_sideways_list(e: Element, screen: Screen) -> bool:
-    kinds = (screen.elements[i].kind for i in e.ancestors)
-    return any("HorizontalScroll" in k or "ViewPager" in k for k in kinds)
-
-
 def _has_neighbour(e: Element, screen: Screen) -> bool:
     """Whether something else is drawn just to the right, so ink there is not this text."""
     zone = Box(e.box.x2 - 1, e.box.y1, e.box.x2 + e.box.height, e.box.y2)
@@ -109,7 +105,8 @@ def _has_neighbour(e: Element, screen: Screen) -> bool:
 
 def _overlaps(screen: Screen, texts: list[Element], image: Image.Image, scale: float) -> list[Finding]:
     buttons = [e for e in screen.elements if e.clickable]
-    drawn = [replace(e, box=pixels.drawn_part(image, e.box.scaled(scale)).scaled(1 / scale)) for e in texts]
+    drawn = [replace(e, box=pixels.drawn_part(image, box.scaled(scale)).scaled(1 / scale))
+             for e in texts if (box := visible_box(e, screen))]
     pairs = [(a, b, MIN_TEXT_OVERLAP) for i, a in enumerate(drawn) for b in drawn[i + 1:]]
     pairs += [(a, b, MIN_BUTTON_OVERLAP) for i, a in enumerate(buttons) for b in buttons[i + 1:]]
     found = [f for a, b, least in pairs if (f := _overlap(a, b, least, screen, scale))]
@@ -117,7 +114,7 @@ def _overlaps(screen: Screen, texts: list[Element], image: Image.Image, scale: f
 
 
 def _overlap(a: Element, b: Element, least: float, screen: Screen, scale: float) -> Finding | None:
-    if a.index in b.ancestors or b.index in a.ancestors:
+    if a.index in b.ancestors or b.index in a.ancestors or are_separate_layers(a, b, screen):
         return None
     common = a.box.intersection(b.box)
     names = _label(a, screen), _label(b, screen)
@@ -157,5 +154,5 @@ def _targets(screen: Screen, scale: float, density: float) -> list[Finding]:
 def _is_clipped(e: Element, screen: Screen) -> bool:
     """Whether the edge of the screen or of a scrolling area hides part of the button."""
     frames = [Box(0, 0, screen.width, screen.height)]
-    frames += [screen.elements[i].box for i in e.ancestors if screen.elements[i].scrollable]
+    frames += [f.box for f in scroll_areas(e, screen)]
     return any(e.box.y1 <= f.y1 or e.box.y2 >= f.y2 - 1 or e.box.x1 < f.x1 or e.box.x2 > f.x2 for f in frames)

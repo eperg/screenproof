@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 BOUNDS = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
 SYSTEM_ID = "com.android.systemui"
+IOS_SCROLL_BARS = ("Vertical scroll bar", "Horizontal scroll bar")
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,7 @@ class Screen:
     width: float
     height: float
     elements: tuple[Element, ...]
+    ios_scroll_areas: frozenset[int] = frozenset()
 
 
 def parse(tree: dict, is_web: bool, image_size: tuple[int, int], window_width: float | None = None) -> Screen:
@@ -63,7 +65,13 @@ def parse(tree: dict, is_web: bool, image_size: tuple[int, int], window_width: f
         _walk(root, (), elements)
     width = (window_width or _web_width(elements)) if is_web else _phone_width(elements)
     height = width * image_size[1] / image_size[0]
-    return Screen(platform, width, height, tuple(elements))
+    areas = _ios_scroll_areas(elements) if platform == "ios" else frozenset()
+    return Screen(platform, width, height, tuple(elements), areas)
+
+
+def _ios_scroll_areas(elements: list[Element]) -> frozenset[int]:
+    """iOS does not mark scrolling areas, but it lists their scroll bars as direct children."""
+    return frozenset(e.ancestors[-1] for e in elements if e.ancestors and e.name.startswith(IOS_SCROLL_BARS))
 
 
 def _phone_width(elements: list[Element]) -> float:

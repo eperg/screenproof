@@ -10,7 +10,7 @@ Shortening is sometimes intended, for example in a list of article titles. Dismi
 
 ## Text runs off the screen (medium)
 
-Reported when a text box passes the left or right edge, or when letters are drawn right up to the right edge. On Android, text inside a sideways-scrolling list is ignored. iOS and web do not report those lists, so the last card in one may be flagged.
+Reported when a text box passes the left or right edge, or when letters are drawn right up to the right edge. Text inside a sideways-scrolling list is ignored on Android and iOS. The web does not report those lists, so the last card in one may be flagged.
 
 ## Text spills out of its box (medium)
 
@@ -24,6 +24,8 @@ Known false alarms:
 
 - a list row passing under a floating bar or button
 - a short message shown on top of the page
+
+iOS also lists items that are scrolled out of sight or covered by a bar. ScreenProof ignores the hidden part, and ignores messages and pop-ups drawn in a layer over the page. A message that hides something important is therefore not reported on iOS.
 
 If one screen has more than six overlaps, whole layers are probably stacked, and none are reported for that screen.
 
