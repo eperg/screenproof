@@ -72,6 +72,9 @@ def _added(item: dict, number: int, screens: dict) -> dict:
         raise ReviewError(f"Added finding {number}: 'severity' must be one of {', '.join(LEVELS)}.")
     if not str(item.get("title", "")).strip():
         raise ReviewError(f"Added finding {number}: 'title' is missing.")
+    persona = screen.get("persona")
+    seen = {persona: {"screen": screen["id"], "box": box, "also_on": []}} if persona else {}
     return {"id": f"r{number:03d}", "kind": "review", "title": str(item["title"]), "severity": item["severity"],
             "text": "", "detail": str(item.get("detail", "")), "screen": screen["id"], "box": box, "also_on": [],
+            "seen_by": seen,
             "source": "review"}

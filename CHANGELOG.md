@@ -1,5 +1,13 @@
 # Changes
 
+## 0.2.0 (23 December 2026)
+
+- Personas: `--persona` runs every flow again on a phone set up for a different person, with larger text, dark mode or a smaller screen. No AI model is used, and the phone's settings are put back afterwards.
+- Your own personas, from a YAML file given with `--personas-file`.
+- Each fault says which personas met it.
+- A written report, `report.md`.
+- A screen map, `map.html`, with every step side by side for each persona.
+
 ## 0.1.0 (23 December 2026)
 
 First release.
