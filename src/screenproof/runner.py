@@ -297,9 +297,11 @@ class _Recorder:
         self.screens.append({"id": screen_id, "file": f"screens/{screen_id}.png", "test": flow.name, "step": label,
                              "persona": self._persona, "platform": parsed.platform, "width": image.width, "height": image.height,
                              "density": (self._density(device) or 1) * scale,  # pixels of the picture per dp
-                             "texts": [{**t, "text": self._clean(t["text"])} for t in words]})
+                             "texts": [{**{k: v for k, v in t.items() if k != "lines"}, "text": self._clean(t["text"])}
+                                       for t in words]})
         for finding in checks.check_screen(parsed, image, self._density(device)):
-            self._add(finding, screen_id, flow.name)
+            if not checks.is_running_text(finding, words):
+                self._add(finding, screen_id, flow.name)
         if is_followed:
             self.screens[-1]["is_broken"] = self._add_broken(screen_id, flow.name, scale)
         self._add_page_errors(screen_id, flow.name)

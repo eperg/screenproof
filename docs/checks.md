@@ -20,6 +20,8 @@ Reported when a single line of text carries on past the right side of its own bo
 
 Reported when two pieces of text, or two Android buttons, share the same space. Empty space to the right of a label does not count.
 
+On the web, words in the middle of a sentence, such as a bold word or a link that wraps to a new line, are not counted as overlapping or spilling.
+
 Known false alarms:
 
 - a list row passing under a floating bar or button

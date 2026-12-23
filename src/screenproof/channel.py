@@ -40,20 +40,34 @@ COUNTERS = ("google-analytics.com", "googletagmanager.com", "analytics.google.co
 OWN_COUNTERS = re.compile(r"^/_vercel/(?:insights|speed-insights)/")  # served from the site itself
 # Only these may follow a ? in a link on a live site, as others may do something, such as ?add-to-cart=12.
 READING_KEYS = {"page", "paged", "p", "lang", "category", "cat", "tag", "tab", "sort", "order", "orderby", "view", "year",
-                "month", "utm_source", "utm_medium", "utm_campaign"}
+                "month", "page_id", "product", "s", "q", "search", "utm_source", "utm_medium", "utm_campaign"}
 NOT_PAGES = re.compile(r"(?:\.(?:xml|txt|json|rss|atom)|/feed/?)$", re.I)  # for machines to read
 ADDS = re.compile(r"(?:^|[/_-])(?i:add[-_]?to[-_]?(?:cart|basket|bag|list|wishlist)|subscribe|vote|accept|approve|reject)"
-                  r"(?![a-z])")
-# A live connection is not a request, so the fence cannot judge what it sends.
+                  r"(?![a-z])|/(?i:cart|basket|bag)/.|/(?i:orders?)/(?i:place)"
+                  r"|/(?i:add|clear|empty|opt-?out|like|unlike|upvote|downvote|follow|unfollow|verify|activate)(?=$|[/.])")
+# A live connection is not a request, so the fence cannot judge what it sends. It fails here as it would with no network.
+# This runs in pages, frames and workers.
 NO_LIVE_LINES = """(() => {
   const closed = class extends EventTarget {
-    constructor() { super(); this.readyState = 3; }
+    constructor() {
+      super();
+      this.readyState = 3;
+      setTimeout(() => {
+        for (const event of [new Event('error'), new CloseEvent('close', {code: 1006})]) {
+          this['on' + event.type]?.(event);
+          this.dispatchEvent(event);
+        }
+      });
+    }
     send() {}
     close() {}
   };
   Object.assign(closed, {CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3});
-  window.WebSocket = closed;
-  window.WebTransport = undefined;
+  globalThis.WebSocket = closed;
+  for (const name of ['WebTransport', 'WebSocketStream', 'RTCPeerConnection', 'webkitRTCPeerConnection']) {
+    globalThis[name] = undefined;
+  }
+  if (globalThis.ServiceWorkerContainer) ServiceWorkerContainer.prototype.register = () => new Promise(() => {});
 })()"""
 # Run in each page before its own scripts. A new window would take Maestro with it, so it is opened in this one. No form
 # is ever sent, whatever its address. A shared worker and a page fetched in advance would be outside the fence.
@@ -116,6 +130,11 @@ def is_risky_place(address: str) -> bool:
     return bool(RISKY_PLACE.search(address)) and not PICTURES_AND_CODE.search(re.split("[?#]", address)[0])
 
 
+def _same_page(one: str, other: str) -> bool:
+    a, b = urlsplit(one), urlsplit(other)
+    return (origin(one), a.path or "/", a.query) == (origin(other), b.path or "/", b.query)
+
+
 @dataclass(frozen=True)
 class Fence:
     """What a page may ask for while it is explored."""
@@ -132,7 +151,8 @@ class Fence:
         """Whether a request only counts visits or shows adverts, which is left out on a live site."""
         parts = urlsplit(url)
         host = f".{(parts.hostname or '').lower()}"
-        return self.looks_only and (any(host.endswith(f".{c}") for c in COUNTERS) or bool(OWN_COUNTERS.match(parts.path)))
+        return self.looks_only and origin(url) != self.site and any(host.endswith(f".{c}") for c in COUNTERS) or (
+            self.looks_only and bool(OWN_COUNTERS.match(parts.path)))
 
     def may_open(self, url: str) -> bool:
         """Whether a link on a live site only leads to something to read, as far as its address tells."""
@@ -159,7 +179,7 @@ class Fence:
         if self.leaves(kind, url, is_main):
             return False
         parts = urlsplit(url)
-        is_known = url == self.start.split("#")[0] or (origin(url) == self.site and parts.path in self.safe_paths)
+        is_known = _same_page(url, self.start) or (origin(url) == self.site and parts.path in self.safe_paths)
         is_code = kind in ("Script", "Stylesheet") and SOURCE_CODE.search(parts.path)
         if not is_known and not is_code and is_risky_place(f"{parts.path}?{parts.query}"):
             return False
@@ -187,6 +207,7 @@ class Channel:
         self.led_to = ""  # the other site it was sent to
         self.refused: list[str] = []  # requests that could have changed something
         self._refused_at = -SOON
+        self._has_left_out_code = False  # a counter that the page may expect to find
         self._inside: list[str] = []  # frames and workers of the page
         self.windows = 0  # that the site tried to open
         threading.Thread(target=self._listen, daemon=True).start()
@@ -282,7 +303,9 @@ class Channel:
         if event == "Runtime.exceptionThrown":
             what = details.get("exceptionDetails", {})
             words = what.get("exception", {}).get("description") or what.get("text") or "Unknown error"
-            self.errors.append((str(words).split("\n")[0], time.monotonic() - self._refused_at < SOON))
+            message = str(words).split("\n")[0]
+            is_missing = self._has_left_out_code and re.search("is not (?:defined|a function)|undefined", message)
+            self.errors.append((message, bool(is_missing) or time.monotonic() - self._refused_at < SOON))
         elif event == "Page.javascriptDialogOpening":
             # "No" is the safe answer, except to the question whether to leave the page.
             self._tell("Page.handleJavaScriptDialog", session, accept=details.get("type") == "beforeunload")
@@ -294,15 +317,26 @@ class Channel:
     def _judge(self, details: dict, session: str | None) -> None:
         asked, number = details["request"], details["requestId"]
         kind, is_main = details.get("resourceType", ""), details.get("frameId") == self._main_frame
-        if not self._fence.counts(asked["url"]) and self._fence.allows(kind, asked["method"], asked["url"], is_main):
+        if self._fence.counts(asked["url"]):
+            self._has_left_out_code = self._has_left_out_code or kind == "Script"
+            self._answer_with_nothing(number, session)
+            return
+        if self._fence.allows(kind, asked["method"], asked["url"], is_main):
             self._tell("Fetch.continueRequest", session, requestId=number)
             return
         if self._fence.leaves(kind, asked["url"], is_main):
             self.has_left, self.led_to = True, origin(asked["url"])
-        elif not self._fence.counts(asked["url"]):
+        else:
             self.refused.append(f"{asked['method']} {urlsplit(asked['url']).path}")
             self._refused_at = time.monotonic()
         self._tell("Fetch.failRequest", session, requestId=number, errorReason="Aborted")
+
+    def _answer_with_nothing(self, number: str, session: str | None) -> None:
+        """For a counter: an empty answer, as a page may show an error if it gets none."""
+        headers = {"Access-Control-Allow-Origin": self._fence.site, "Access-Control-Allow-Credentials": "true",
+                   "Access-Control-Allow-Headers": "content-type", "Content-Type": "text/javascript"}
+        self._tell("Fetch.fulfillRequest", session, requestId=number, responseCode=200,
+                   responseHeaders=[{"name": k, "value": v} for k, v in headers.items()])
 
     def _meet(self, details: dict) -> None:
         """Something new has started and is held: a window, a frame from another site, or a worker."""
@@ -316,6 +350,8 @@ class Channel:
         self._tell("Page.enable", session)
         for script in self._fence.page_scripts:
             self._tell("Page.addScriptToEvaluateOnNewDocument", session, source=script)
+        if self._fence.looks_only and "worker" in details["targetInfo"]["type"]:
+            self._tell("Runtime.evaluate", session, expression=NO_LIVE_LINES)
         self._tell("Fetch.enable", session, patterns=[{"urlPattern": "*"}])
         self._tell("Target.setAutoAttach", session, autoAttach=True, waitForDebuggerOnStart=True, flatten=True)
         self._tell("Runtime.runIfWaitingForDebugger", session)

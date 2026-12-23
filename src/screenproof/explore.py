@@ -66,6 +66,9 @@ AVOID_LINKS = (
     "elimin", "borr", "desactiv", "cerrar sesión", "exclu", "apag", "remov", "desativ", "sair", "cancell", "rimuov", "disattiv",
     "conferm", "esci", "verwijder", "opzeg", "bevestig", "uitlog", "log uit", "usuń", "skasuj", "anuluj", "potwierdź", "wyloguj",
     "حذف", "احذف", "إزالة", "إلغاء", "تأكيد", "خروج")
+AVOID_LINK_WORDS = re.compile(
+    r"(?:add|empty|unfollow|opt out|stop (?:these|receiving|sending|all|emails?)|ajouter|vider|añadir|vaciar|adicionar|esvaziar"
+    r"|aggiungi|svuota|toevoegen|leegmaken|dodaj|opróżnij|أضف|إضافة|إفراغ)\b|.*\b(?:hinzufügen|leeren|warenkorb)\b", re.I)
 # These only count as whole words, or "ja" would also stop "January".
 AVOID_WHOLE = ("ok", "okay", "yes", "ja", "oui", "sí", "sì", "sim", "نعم")
 ANYWHERE = 5  # words this long count in the middle of a longer one, as in the German "Kontolöschung"
@@ -138,7 +141,9 @@ class Exploration:
         said = name.casefold()
         if said in (n.casefold() for n in self.allow):
             return False
-        return said.startswith(AVOID_LINKS) or any(re.search(rf"\b{re.escape(w)}", said, re.I) for w in self.avoid)
+        if said.startswith(AVOID_LINKS) or AVOID_LINK_WORDS.match(said):
+            return True
+        return any(re.search(rf"\b{re.escape(w)}", said, re.I) for w in self.avoid)
 
     def knows(self, language: str) -> bool:
         known = {*AVOID_BY_LANGUAGE, *(c.casefold() for c in self.covers)}
@@ -149,7 +154,7 @@ class Exploration:
         unknown = [v for v in languages if v and not self.knows(v)]
         if unknown:
             code = unknown[0].split("-")[0]
-            raise ExploreError(f"ScreenProof does not know which buttons are risky in the language {unknown[0]}. "
+            raise ExploreError(f"ScreenProof does not know which buttons and links are risky in the language {unknown[0]}. "
                                f"Give the words for "
                                f"pay, delete, send and so on with --avoid, and confirm with --avoid-covers {code}.")
 

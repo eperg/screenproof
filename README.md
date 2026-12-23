@@ -55,7 +55,14 @@ Install the plugin, open Claude Code in your project folder (in the terminal, or
 
 > Start the emulator, install the app, test it with ScreenProof and give me the PDF.
 
-Claude can start the emulator and install your build. If the project has no Maestro flows, it writes some for the main journeys. It then runs them, reviews the screenshots and builds the report. An ordinary Claude chat cannot do this, because it has no access to your project or emulator.
+Claude can start the emulator and install your build. If the project has no Maestro flows, it writes some for the main journeys. It then runs them, reviews the screenshots and builds the report. This works wherever Claude Code runs on your own computer:
+
+| Where you ask | Does it work? |
+|---|---|
+| Claude Code in the terminal | Yes |
+| Claude desktop app, Code tab, set to Local | Yes |
+| Claude phone app, connected to Claude Code on your computer with Remote Control | Yes, while the computer is on |
+| Claude in Chrome extension, a chat on claude.ai, or a cloud session | No. They cannot start a program on your computer |
 
 ### In the terminal
 
@@ -121,6 +128,15 @@ screenproof explore http://localhost:3000 --test-system --app-name "My Shop"
 ```
 
 This opens every screen it can reach in an Android app, on an iPhone simulator or on a website, with no flow and no AI model. It leaves alone buttons that look risky, such as pay, delete or send, and lists them in the report. **It taps real buttons, so use it only with a test system.** [More about exploring](docs/explore.md).
+
+### Looking at a live website
+
+```bash
+screenproof explore https://www.example.com --look-only --app-name "My Site"
+```
+
+This opens the site's own links and checks each page. It presses no buttons, sends no forms and does not sign in, and it leaves out analytics and adverts. Use it only on a site that is yours or that you may test. [What it can and cannot promise](docs/explore.md#live-websites).
+
 
 ## Personas
 

@@ -129,7 +129,8 @@ class Page:
         except MaestroError:
             return None
         found = seen["texts"] if seen else []
-        return [{"text": t["name"], "box": [round(v * scale) for v in t["box"]], "size": t["size"]} for t in found] or None
+        return [{"text": t["name"], "box": _scaled(t["box"], scale), "size": t["size"],
+                 "lines": [_scaled(line, scale) for line in t["lines"]]} for t in found] or None
 
     def broken(self) -> dict:
         try:
@@ -252,6 +253,10 @@ class Website:
         items = [{"box": b, "scroll": True} for b in seen["areas"]] + seen["texts"] + seen["presses"]
         elements = tuple(_element(number, item, self._fence) for number, item in enumerate(items))
         return Screen("web", seen["width"], seen["height"], elements, address=seen["address"], language=seen["language"])
+
+
+def _scaled(box: list[int], scale: float) -> list[int]:
+    return [round(v * scale) for v in box]
 
 
 def _element(number: int, item: dict, fence: Fence) -> Element:
