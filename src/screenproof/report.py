@@ -183,9 +183,17 @@ MOST_NAMED = 5
 def explored_lines(test: dict) -> list[str]:
     """What the explorer did and, as important, what it did not."""
     seen, about = len({s["screen"] for s in test["steps"] if s["screen"]}), test["explored"]
-    lines = [f"Saw {seen} screen{'' if seen == 1 else 's'} in {about['taps']} taps. {about['why_it_ended']}"]
+    screens = f"{seen} screen{'' if seen == 1 else 's'}"
+    if about.get("looks_only"):
+        lines = [f"Looked at {screens} without pressing anything. {about['why_it_ended']}",
+                 "Analytics and adverts were left out, so that these visits are not counted."]
+        if about["not_pressed"]:
+            lines.append(f"Buttons that were not pressed: {about['not_pressed']}.")
+    else:
+        lines = [f"Saw {screens} in {about['taps']} taps. {about['why_it_ended']}"]
     if about["left_alone"]:
-        lines.append("Not tapped, because of what they may do: " + ", ".join(about["left_alone"]) + ".")
+        verb = "opened" if about.get("looks_only") else "tapped"
+        lines.append(f"Not {verb}, because of what they may do: " + ", ".join(about["left_alone"]) + ".")
     if about["unnamed"]:
         lines.append(f"Not tapped, because they have no name: {about['unnamed']}.")
     if about.get("covered"):

@@ -57,6 +57,15 @@ AVOID_BY_LANGUAGE = {
            "إزالة", "مسح", "إلغاء", "تأكيد", "أكد", "إرسال", "أرسل", "نشر", "مشاركة", "دعوة", "اتصال", "اتصل", "إبلاغ", "حظر",
            "خروج", "قبول", "موافق", "حفظ"),
 }
+# On a live site a link is only opened by its address, so "Book now" is a page to read. A link that starts with one of
+# these is still left alone, as its address may not say what it does.
+AVOID_LINKS = (
+    "delete", "remove", "erase", "cancel", "deactivate", "confirm", "unsubscribe", "sign out", "log out", "logout",
+    "lösch", "entfern", "stornier", "kündig", "bestätig", "abmeld", "auslogg",
+    "supprim", "annul", "désactiv", "déconn", "se déconn",
+    "elimin", "borr", "desactiv", "cerrar sesión", "exclu", "apag", "remov", "desativ", "sair", "cancell", "rimuov", "disattiv",
+    "conferm", "esci", "verwijder", "opzeg", "bevestig", "uitlog", "log uit", "usuń", "skasuj", "anuluj", "potwierdź", "wyloguj",
+    "حذف", "احذف", "إزالة", "إلغاء", "تأكيد", "خروج")
 # These only count as whole words, or "ja" would also stop "January".
 AVOID_WHOLE = ("ok", "okay", "yes", "ja", "oui", "sí", "sì", "sim", "نعم")
 ANYWHERE = 5  # words this long count in the middle of a longer one, as in the German "Kontolöschung"
@@ -69,6 +78,7 @@ MIN_SCROLL_HEIGHT = 0.35
 PAUSE = 0.8
 LONG_TEXT = 60
 START_TRIES = 10
+EVERYTHING_TRIED = "Every button it could safely tap was tried."
 
 
 class ExploreError(ValueError):
@@ -96,6 +106,7 @@ class Exploration:
     is_web: bool = False  # then the app is the address of a site
     lets_send: bool = False  # whether a site's own scripts may send data to it
     safe_paths: tuple[str, ...] = ()  # addresses on the site that are safe although they look risky
+    looks_only: bool = False  # for a live site: links are opened by their address, and nothing is pressed
     is_split: bool = True
     steps: tuple = ()
     typed: tuple[str, ...] = ()
@@ -121,6 +132,13 @@ class Exploration:
         # Arabic joins short words to the front of a word, so its words count anywhere.
         return any(re.search(re.escape(w) if len(w) >= ANYWHERE or w[0] >= "\u0600" else rf"\b{re.escape(w)}", text, re.I)
                    for w in words)
+
+    def leaves_link_alone(self, name: str) -> bool:
+        """The same for a link on a live site, which is opened and not pressed."""
+        said = name.casefold()
+        if said in (n.casefold() for n in self.allow):
+            return False
+        return said.startswith(AVOID_LINKS) or any(re.search(rf"\b{re.escape(w)}", said, re.I) for w in self.avoid)
 
     def knows(self, language: str) -> bool:
         known = {*AVOID_BY_LANGUAGE, *(c.casefold() for c in self.covers)}
@@ -279,6 +297,7 @@ class Explorer:
         self._opened: set[tuple] = set()  # links, which lead to the same page wherever they are
         self.other_sites: set[str] = set()
         self.unknown_languages: set[str] = set()
+        self.not_pressed: set[str] = set()  # buttons, on a live site
 
     def run(self) -> str:
         """Explores until nothing is left or a limit is reached, and says which."""
@@ -290,8 +309,9 @@ class Explorer:
                 return f"The limit of {self._plan.max_screens:g} screens was reached."
             target = self._next()
             if target is None:
-                return "Every button it could safely tap was tried."
-            if self._here is not target and not self._travel(target):
+                return "Every link it could safely open was opened." if self._plan.looks_only else EVERYTHING_TRIED
+            # A link is opened by its address, from anywhere, when the site is only looked at.
+            if self._here is not target and target.todo[0].kind != "open" and not self._travel(target):
                 target.is_lost = True
                 continue
             self._try(target, target.todo.pop(0))
@@ -356,7 +376,7 @@ class Explorer:
         place.tried.add(action.key)
         if action.key[0] == "go":
             self._opened.add(action.key)
-        now = self._now(action)
+        now = action if action.kind == "open" else self._now(action)
         if now is None:
             self._missed += 1
             return
@@ -470,8 +490,14 @@ class Explorer:
             if box is None or box.width * box.height > BACKDROP * screen.width * screen.height:
                 continue
             name = _name(e, screen)
+            if self._plan.looks_only and not e.link:
+                if e.kind != "here":
+                    self.not_pressed.add(name)
+                continue
             point = e.point if screen.platform == "web" else _free_point(e, box, screen)
-            is_risky = e.is_risky or self._plan.leaves_alone(name, _every_word(e, screen))
+            by_name = self._plan.leaves_link_alone(name) if self._plan.looks_only else self._plan.leaves_alone(
+                name, _every_word(e, screen))
+            is_risky = e.is_risky or by_name
             # An iPhone does not say whether a box of text is for typing, and it may hold a link.
             if e.is_field and point and not (e.kind == TEXT_VIEW and is_risky):
                 found.append(Action(f"Tap the field {_short(name) or 'with no name'}", ("field", name), "field", point))
@@ -482,6 +508,9 @@ class Explorer:
             if is_risky:
                 self.left_alone[_short(name)] = None
                 continue
+            if self._plan.looks_only:
+                found.append(Action(f"Open {_short(name)}", ("go", e.link), "open"))
+                continue
             if point is None:
                 self.covered.add((name, _marks(screen)))
                 continue
@@ -489,7 +518,9 @@ class Explorer:
             key = ("go", e.link) if e.link else ("tap", name, count[name])
             found.append(Action(f"Tap {_short(name)}", key, "tap", point))
         scroll = _scroll(screen) if scrolls < MAX_SCROLLS else None
-        return [*found, *([scroll(scrolls)] if scroll else [])]
+        down = [scroll(scrolls)] if scroll else []
+        # On a live site each page is looked at in full before the next is opened.
+        return [*down, *found] if self._plan.looks_only else [*found, *down]
 
 
 def _scroll(screen: Screen) -> Callable[[int], Action] | None:

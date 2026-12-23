@@ -62,6 +62,8 @@ def _parser() -> argparse.ArgumentParser:
     robot.add_argument("--avoid", action="append", default=[], metavar="WORD", help="another word on buttons to leave alone")
     robot.add_argument("--test-site", metavar="HOST",
                        help="for a site that is not on this computer: its name, to confirm it is a test site")
+    robot.add_argument("--look-only", action="store_true",
+                       help="for a live website: open its links and check each page, but press nothing and send nothing")
     robot.add_argument("--allow-sending", action="store_true",
                        help="let a website's own scripts send data to it. Some sites show nothing without this")
     robot.add_argument("--allow-path", action="append", default=[], metavar="PATH",
@@ -137,30 +139,41 @@ def _test(arguments: argparse.Namespace) -> int:
 
 
 def _explore(arguments: argparse.Namespace) -> int:
-    if not arguments.test_system:
+    is_web = is_address(arguments.app)
+    if arguments.look_only:
+        _check_look_only(arguments, is_web)
+    elif not arguments.test_system:
         raise explore.ExploreError("The explorer taps real buttons. If the app uses a test system and made-up accounts, "
                                    "add --test-system. Never explore an app that uses live data.")
-    is_web = is_address(arguments.app)
     if is_web:
-        _check_site(arguments.app, arguments.test_site)
+        _check_site(arguments.app, arguments.test_site, arguments.look_only)
     elif not re.fullmatch(r"[A-Za-z][\w-]*(\.[\w-]+)+", arguments.app):
         raise explore.ExploreError(f"{arguments.app} is not an app id, such as com.example.shop, or a web address.")
     first = [load_flow(arguments.start)] if arguments.start else []
     plan = explore.Exploration(arguments.app, arguments.max_screens, arguments.minutes,
                                avoid=tuple(arguments.avoid), covers=tuple(arguments.avoid_covers),
                                allow=tuple(arguments.allow), is_web=is_web,
-                               lets_send=arguments.allow_sending, safe_paths=tuple(arguments.allow_path))
+                               lets_send=arguments.allow_sending, safe_paths=tuple(arguments.allow_path),
+                               looks_only=arguments.look_only)
     return _run(arguments, [*first, plan], arguments.platform)
 
 
-def _check_site(address: str, named: str | None) -> None:
-    """Only a site on this computer, or one that was named as a test site, may be explored."""
+def _check_look_only(arguments: argparse.Namespace, is_web: bool) -> None:
+    if not is_web:
+        raise explore.ExploreError("--look-only is for websites. An app cannot be explored without pressing buttons.")
+    if arguments.start or arguments.allow_sending:
+        raise explore.ExploreError("--look-only never signs in or sends anything, so it does not go with --start "
+                                   "or --allow-sending.")
+
+
+def _check_site(address: str, named: str | None, looks_only: bool) -> None:
+    """Only a site on this computer, or one that was named as a test site, may be explored by pressing its buttons."""
     parts = urlsplit(address)
     if not parts.hostname or parts.username is not None or "\\" in address:
         raise explore.ExploreError("Give the address of the site, such as http://localhost:3000, with no name or password in it.")
-    if not is_local(address) and (named or "").casefold() != parts.hostname.casefold():
+    if not looks_only and not is_local(address) and (named or "").casefold() != parts.hostname.casefold():
         raise explore.ExploreError(f"{parts.hostname} is not on this computer. If it is a test site with made-up data, "
-                                   f"add --test-site {parts.hostname}. Never explore a live site.")
+                                   f"add --test-site {parts.hostname}. For a live site, use --look-only, which presses nothing.")
 
 
 def _run(arguments: argparse.Namespace, flows: list, platform: str | None) -> int:

@@ -222,7 +222,7 @@ class _Recorder:
         explorer, phone = None, None
         try:
             if plan.is_web:
-                fence = Fence(plan.app, plan.lets_send, plan.safe_paths)
+                fence = Fence(plan.app, plan.lets_send, plan.safe_paths, plan.looks_only)
                 self.page.prepare(self._person, fence)
                 phone = Website(self.page, fence)
                 phone.restart()
@@ -248,6 +248,8 @@ class _Recorder:
         return {**test, "is_web": plan.is_web, "steps_total": len(steps), "explored": {
             "why_it_ended": why if not stopped else failure,
             "taps": explorer.taps if explorer else 0,
+            "looks_only": plan.looks_only,
+            "not_pressed": len(explorer.not_pressed) if explorer else 0,
             "left_alone": [self._clean(n) for n in explorer.left_alone] if explorer else [],
             "unnamed": len(explorer.unnamed) if explorer else 0,
             "covered": len(explorer.covered) if explorer else 0,

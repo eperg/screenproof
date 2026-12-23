@@ -14,7 +14,7 @@ from pathlib import Path
 import websocket
 
 from .browser import Browser
-from .channel import Channel, Fence, is_risky_place, without_queries
+from .channel import Channel, Fence, without_queries
 from .maestro import WEB_DEVICE, Maestro, MaestroError
 from .personas import Persona
 from .screen import Box, Element, Screen
@@ -146,6 +146,7 @@ class Website:
 
     def __init__(self, page: Page, fence: Fence):
         self._page, self.app = page, fence.start
+        self._fence = fence
         self._site = fence.site
         self._windows = self._refused = 0
         self.refused_after: dict[str, None] = {}  # what was done just before a request was refused
@@ -164,9 +165,17 @@ class Website:
     def restart(self) -> None:
         self.open(self.app)
         if not self.is_in_app():
-            raise MaestroError(f"{without_queries(self.app)} did not open, or it leads to another site.")
+            other = self._channel.led_to
+            hint = f" It leads to {other}, so give that address if it is the right site." if other else ""
+            raise MaestroError(f"{without_queries(self.app)} did not open.{hint}")
 
     def act(self, action) -> None:
+        if action.kind == "open":
+            self.open(action.key[1])
+            self._note(action.label)
+            return
+        if self._fence.looks_only and action.kind != "scroll":
+            raise MaestroError("Nothing may be pressed on a live site.")  # a fault in the explorer, which never asks for this
         self._channel.has_left = False
         x, y = action.point
         if action.kind == "scroll":
@@ -241,16 +250,16 @@ class Website:
         if not seen:
             raise MaestroError("The page could not be read.")
         items = [{"box": b, "scroll": True} for b in seen["areas"]] + seen["texts"] + seen["presses"]
-        elements = tuple(_element(number, item) for number, item in enumerate(items))
+        elements = tuple(_element(number, item, self._fence) for number, item in enumerate(items))
         return Screen("web", seen["width"], seen["height"], elements, address=seen["address"], language=seen["language"])
 
 
-def _element(number: int, item: dict) -> Element:
+def _element(number: int, item: dict, fence: Fence) -> Element:
     kind = item.get("kind", "")
     point = item.get("point")
     return Element(
         index=number, ancestors=(), box=Box(*item["box"]), text=item.get("all", ""), name=item.get("name", ""), kind=kind,
         clickable=kind in ("press", "submit", "risky", "link", "other"), scrollable=bool(item.get("scroll")), is_leaf=True,
         enabled=item.get("enabled", True), rid=item.get("id", ""), point=tuple(point) if point else None,
-        is_risky=kind in ("submit", "risky") or is_risky_place(item.get("place", "")),
+        is_risky=kind in ("submit", "risky") or fence.leaves_alone(item.get("place", ""), item.get("to", "")),
         leads_away=kind == "other", link=item.get("to", ""))

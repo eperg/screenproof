@@ -15,9 +15,10 @@ from screenproof import cli, web
 from screenproof.browser import Browser
 from screenproof.channel import Channel, Fence, is_local, is_risky_place, origin, without_queries
 from screenproof.compare import Value
-from screenproof.explore import Exploration
+from screenproof.explore import Action, Exploration
 from screenproof.maestro import MaestroError, StepOutcome
 from screenproof.personas import choose
+from screenproof.report import explored_lines
 from screenproof.runner import Options, run
 from screenproof.web import Page, Website
 
@@ -118,6 +119,15 @@ PAGES = {
         "<p style='margin-top:1100px'><button onclick=\"fetch('/pressed-3')\">Item 3</button></p>"
         + "".join(f"<p>Line {n} of the list</p>" for n in range(12)) + "</body></html>",
     **{f"/pressed-{n}": "" for n in (1, 2, 3)},
+    "/live.html": "<html lang=en><body><h1>A live shop</h1><script>onclick = () => fetch('/PRESSED'); fetch(COUNTER).catch(() => 0);"
+                  "new WebSocket('ws://' + location.host + '/SOCKET');</script>"
+                  "<button>Show more</button><button onclick=\"fetch('/PRESSED')\">Open menu</button>"
+                  "<a href=/about.html onclick=\"fetch('/PRESSED')\">About us</a> <a href='/list.html?page=2'>Next page</a>"
+                  "<a href='/live.html?add-to-cart=12'>Green tea</a> <a href='/add-to-basket/7'>Black tea</a>"
+                  "<a href='/list.html?id=9&do=x'>Oolong</a> <a href=/account/delete>Account</a>"
+                  "<p style='margin-top:1400px'><a href=/far.html>Opening hours</a></p></body></html>",
+    **{path: f"<html lang=en><body><h1>{path[1:5]} page</h1><p>Some words here</p></body></html>"
+       for path in ("/about.html", "/list.html", "/far.html")},
     "/links.html": "<html lang=en><body><a href=/swedish.html>Swedish</a></body></html>",
     "/sw.js": "addEventListener('activate', e => e.waitUntil(clients.claim()));"
               "addEventListener('fetch', e => e.respondWith(fetch(e.request)));",
@@ -405,6 +415,73 @@ def test_a_button_still_in_view_after_scrolling_is_pressed_once(chrome, site, tm
     assert sorted(a for a in site[1] if "/pressed-" in a) == ["GET /pressed-1", "GET /pressed-2", "GET /pressed-3"]
 
 
+def test_a_live_site_is_only_looked_at(chrome, site, other, tmp_path, monkeypatch):
+    monkeypatch.setattr("screenproof.channel.COUNTERS", ("counter.localhost",))
+    counter = other[0].replace("127.0.0.1", "counter.localhost") + "/COUNTED"
+    monkeypatch.setitem(PAGES, "/live.html", PAGES["/live.html"].replace("COUNTER)", f"'{counter}')"))
+    folder = tmp_path / "out"
+    folder.mkdir()
+    results = run(FakeMaestro(), [Exploration(f"{site[0]}/live.html", is_web=True, looks_only=True)], None,
+                  Options(folder, {}, "Shop"), lambda _t: None)
+    explored = results["tests"][0]["explored"]
+    asked = {a for a in site[1] if "favicon" not in a}
+    assert asked == {"GET /live.html", "GET /about.html", "GET /list.html?page=2", "GET /far.html"}, results["stopped"]
+    assert not other[1]
+    assert sorted(explored["left_alone"]) == ["Account", "Black tea", "Green tea", "Oolong"]
+    assert explored["not_pressed"] == 2 and explored["refused"] == []
+    assert explored["why_it_ended"] == "Every link it could safely open was opened."
+    assert "without pressing anything" in explored_lines(results["tests"][0])[0]
+
+
+def test_a_press_is_refused_on_a_live_site_even_if_it_is_asked_for(chrome, site):
+    fence = Fence(f"{site[0]}/contact.html", looks_only=True)
+    page = Page(FakeMaestro(), Browser(os.getpid()))
+    page.prepare(None, fence)
+    with pytest.raises(MaestroError, match="Nothing may be pressed"):
+        Website(page, fence).act(Action("Tap", ("tap",), "tap", (10, 10)))
+    page.release()
+
+
+def test_an_address_that_leads_elsewhere_is_explained(chrome, site, other, monkeypatch, tmp_path):
+    monkeypatch.setitem(PAGES, "/moved.html", f"<script>location.replace('{other[0]}/')</script>")
+    folder = tmp_path / "out"
+    folder.mkdir()
+    results = run(FakeMaestro(), [Exploration(f"{site[0]}/moved.html", is_web=True, looks_only=True)], None,
+                  Options(folder, {}, "Shop"), lambda _t: None)
+    assert f"It leads to {other[0]}" in results["stopped"] and not other[1]
+
+
+@pytest.mark.parametrize("url, is_counted", [
+    ("https://www.google-analytics.com/g/collect?v=2", True), ("https://pagead2.googlesyndication.com/x.js", True),
+    ("https://a.test/_vercel/insights/view", True), ("https://notgoogle-analytics.com/", False), ("https://a.test/analytics", False),
+])
+def test_visits_to_a_live_site_are_not_counted(url, is_counted):
+    assert Fence("https://a.test/", looks_only=True).counts(url) is is_counted
+    assert not Fence("https://a.test/").counts(url)
+
+
+@pytest.mark.parametrize("name, is_left", [
+    ("Next page", False), ("Book now", False), ("Blog posts", False), ("Order online", False), ("How to cancel a test", False),
+    ("Cancel booking", True), ("Log out", True), ("Konto", False), ("Löschen", True), ("Reviews", True),
+])
+def test_links_on_a_live_site_are_judged_by_fewer_words(name, is_left):
+    assert Exploration("x", looks_only=True, avoid=("review",)).leaves_link_alone(name) is is_left
+
+
+@pytest.mark.parametrize("path, is_open", [
+    ("/about", True), ("/list?page=2&sort=price", True), ("/list?id=9", False), ("/sitemap.xml", False), ("/blog/feed/", False),
+    ("/add-to-cart/7", False), ("/subscribe", False), ("/voters", True), ("/account/delete", False),
+])
+def test_which_addresses_are_opened_on_a_live_site(path, is_open):
+    assert Fence("http://a.test/", looks_only=True).may_open(f"http://a.test{path}") is is_open
+
+
+def test_an_address_the_user_allows_is_followed():
+    fence = Fence("http://a.test/", safe_paths=("/cancel-policy",))
+    assert not fence.leaves_alone("/cancel-policy", "http://a.test/cancel-policy")
+    assert fence.leaves_alone("/cancel-order", "http://a.test/cancel-order")
+
+
 def test_nothing_is_pressed_in_a_language_it_does_not_know(chrome, site, tmp_path):
     folder = tmp_path / "out"
     folder.mkdir()
@@ -492,6 +569,8 @@ def test_an_origin_includes_the_port():
 @pytest.mark.parametrize("words, message", [
     (["https://example.com", "--test-system"], "--test-site example.com"), (["http://localhost"], "--test-system"),
     (["https://example.com", "--test-system", "--test-site", "example.org"], "not on this computer"),
+    (["com.example.shop", "--look-only"], "for websites"),
+    (["https://example.com", "--look-only", "--allow-sending"], "does not go with"),
     (["http://localhost@example.com", "--test-system"], "no name or password"), (["http://", "--test-system"], "Give the address"),
 ])
 def test_a_live_site_is_refused(words, message, capsys):
