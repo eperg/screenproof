@@ -23,6 +23,7 @@ MAX_BUTTON_SHARE = 0.3
 DEFAULT_ANDROID_WIDTH_DP = 411
 # The least the accessibility guidelines (WCAG) allow for large text. Small text needs 4.5, but smooth edges make
 # thin letters measure paler than they are.
+IOS_STATUS_BOTTOM = 50  # points
 MIN_CONTRAST_RATIO = 3.0
 MIN_FIELD_IN_VIEW = 0.5
 
@@ -75,11 +76,16 @@ def words_on(screen: Screen, image_width: int) -> list[dict]:
     """Every piece of text in view, in reading order of the app, with its place in the picture."""
     scale = image_width / screen.width if screen.width else 1
     return [{"text": _words(e), "box": [round(v) for v in (b.x1, b.y1, b.x2, b.y2)]}
-            for e in _visible_texts(screen) for b in [e.box.scaled(scale)]]
+            for e in _visible_texts(screen) if not _is_ios_status(e, screen) for b in [e.box.scaled(scale)]]
+
+
+def _is_ios_status(e: Element, screen: Screen) -> bool:
+    """The clock, signal and battery, which an iPhone lists as if they were part of the app."""
+    return screen.platform == "ios" and e.box.y2 <= IOS_STATUS_BOTTOM
 
 
 def _contrast(e: Element, screen: Screen, image: Image.Image, scale: float) -> Finding | None:
-    if not e.enabled or e.is_field or _is_clipped(e, screen):
+    if not e.enabled or e.is_field or _is_clipped(e, screen) or _is_ios_status(e, screen):
         return None
     ratio = pixels.contrast(image, e.box.scaled(scale))
     if ratio is None or ratio >= MIN_CONTRAST_RATIO:

@@ -1,5 +1,10 @@
 # Changes
 
+## 0.3.1
+
+- On iPhone, text beside an icon is no longer reported as ignoring the phone's text size when it did grow.
+- On iPhone, the clock, signal and battery are no longer checked as part of the app.
+
 ## 0.3.0
 
 - `screenproof explore` opens every screen it can reach in an Android app, without a flow or an AI model. It leaves risky buttons alone and reports crashes.

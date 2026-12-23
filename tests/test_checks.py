@@ -3,6 +3,7 @@ from PIL import Image
 
 from screenproof import screen
 from screenproof.checks import check_screen
+from screenproof.checks import words_on as screen_words
 
 from .conftest import node, tree
 
@@ -135,3 +136,12 @@ def test_a_field_behind_the_keyboard_is_found(canvas, top, is_shown, is_fault):
     keys = node([5, 1600, 112, 1750], "q", clickable=True)
     parsed = screen.parse(tree(*fields, keys), False, image.size, keyboard_top=1500)
     assert [f.kind for f in check_screen(parsed, image, 2.625)] == (["keyboard-covers"] if is_fault else []), "the keys are not checked"
+
+
+def test_the_iphone_status_bar_is_not_checked_as_part_of_the_app(canvas):
+    image, write = canvas
+    status, own = write(100, 2, "No signal", "#c4c8cc"), write(100, 300, "Credit lasts", "#c4c8cc")
+    for platform, expected in (("ios", ["Credit lasts"]), ("android", ["No signal", "Credit lasts"])):
+        parsed = screen.parse(tree(node(status, "No signal"), node(own, "Credit lasts"), platform=platform), False, image.size)
+        assert [w["text"] for w in screen_words(parsed, image.width)] == expected
+        assert [f.text for f in check_screen(parsed, image, 1) if f.kind == "low-contrast"] == expected
