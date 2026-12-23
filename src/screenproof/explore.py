@@ -13,10 +13,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import android
+from . import android, iphone
 from .layers import visible_box
 from .maestro import Maestro, MaestroError
-from .screen import Box, Element, Screen
+from .screen import TEXT_VIEW, Box, Element, Screen, is_ios_status
 
 # Starts of words on buttons that are never tapped. All languages are always used, as an app may mix them.
 AVOID_BY_LANGUAGE = {
@@ -60,6 +60,7 @@ AVOID_BY_LANGUAGE = {
 AVOID_WHOLE = ("ok", "okay", "yes", "ja", "oui", "sí", "sì", "sim", "نعم")
 ANYWHERE = 5  # words this long count in the middle of a longer one, as in the German "Kontolöschung"
 KNOWN_LETTERS = re.compile(r"[a-z\u00c0-\u024f\u0600-\u06ff\u0750-\u077f\W\d_]*", re.I)
+PHONE_NUMBER = re.compile(r"\d(?:[\s().-]*\d){8,}")  # tapping one may start a call
 SAME_SCREEN = 0.7
 MAX_SCROLLS = 6
 BACKDROP = 0.5
@@ -107,7 +108,7 @@ class Exploration:
         text = f"{name} {everything}"
         if not self.covers and not KNOWN_LETTERS.fullmatch(text):
             return True  # a script none of the words are written in, so "delete" would not be recognised
-        if any(re.search(rf"\b{w}\b", text, re.I) for w in AVOID_WHOLE):
+        if PHONE_NUMBER.search(text) or any(re.search(rf"\b{w}\b", text, re.I) for w in AVOID_WHOLE):
             return True
         words = [w for group in AVOID_BY_LANGUAGE.values() for w in group] + list(self.avoid)
         # Arabic joins short words to the front of a word, so its words count anywhere.
@@ -173,11 +174,23 @@ class Phone:
         else:
             self._do(f"tapOn: {{point: {start}, retryTapIfNoChange: false}}")
 
-    def back(self) -> None:
+    def back(self, _screen: Screen) -> bool:
+        """Goes back one screen, if there is a safe way to."""
+        self._do("back")
+        return True
+
+    def close_keyboard(self) -> bool:
+        self._do("back")
+        return True
+
+    def leave_other_app(self) -> None:
         self._do("back")
 
     def restart(self) -> None:
         self._do("launchApp")
+        self._wait_until_open()
+
+    def _wait_until_open(self) -> None:
         for _ in range(START_TRIES):
             if self.is_in_app():
                 return
@@ -194,6 +207,37 @@ class Phone:
             return False
         is_new, self._crashes = self._crashes is not None and now > self._crashes, now
         return is_new
+
+
+class IPhone(Phone):
+    """The same for an iPhone simulator, which has no back button."""
+
+    def __init__(self, maestro: Maestro, device_id: str, app: str):
+        self._maestro, self._id, self.app = maestro, device_id, app
+
+    def restart(self) -> None:
+        self._do("launchApp")
+        if iphone.is_in_front(self._id, self.app) is None:
+            raise MaestroError("The explorer needs an iPhone simulator, and could not read this one. "
+                               "It does not work on a real iPhone.")
+        self._wait_until_open()
+
+    def back(self, screen: Screen) -> bool:
+        """Presses the app's own Back button. Swiping from the edge is not used, as it can set off a row's delete action."""
+        point = _back_point(screen) if self.is_in_app() else None
+        return point is not None and self._do(f'tapOn: {{point: "{point[0]},{point[1]}", retryTapIfNoChange: false}}')
+
+    def close_keyboard(self) -> bool:
+        return self._do("hideKeyboard")
+
+    def leave_other_app(self) -> None:
+        """Nothing is safe to press in another app. The app is opened again instead."""
+
+    def is_in_app(self) -> bool:
+        return bool(iphone.is_in_front(self._id, self.app))
+
+    def has_crashed(self) -> bool:
+        return not self.is_in_app() and iphone.has_closed(self._id, self.app)
 
 
 Look = Callable[[str], tuple[str, Screen]]
@@ -308,9 +352,8 @@ class Explorer:
         """Looks at where an action led."""
         if action.kind == "field":
             self._arrive(action.label, place.path, place.page)
-            if self._keyboard_open:
-                self._phone.back()  # closes the keyboard. Without one, it would leave the screen
-            self._here = place
+            # Without a keyboard, closing it would leave the screen. If it stays open, the app is started again.
+            self._here = place if not self._keyboard_open or self._phone.close_keyboard() else None
             return
         page = (place.page or place) if action.kind == "scroll" else None
         before = place.marks
@@ -329,7 +372,7 @@ class Explorer:
         """Another app is in front. It is not looked at, as its screens are not the app's."""
         self.left_app[action.label] = None
         self._say(f"  left  {action.label}: opened another app")
-        self._phone.back()
+        self._phone.leave_other_app()
         self._here = None
         if not self._phone.is_in_app():
             self._start()
@@ -339,10 +382,9 @@ class Explorer:
         if path is not None and path[:len(target.path)] == target.path:
             rest = path[len(target.path):]
             if all(a.kind == "tap" for a in rest):
-                for _ in rest:
-                    self._phone.back()
+                went_back = all(self._phone.back(self._peek()) for _ in rest)
                 try:
-                    if self._phone.is_in_app() and self._is_at(target):
+                    if went_back and self._phone.is_in_app() and self._is_at(target):
                         return True
                 except OutsideApp:
                     pass
@@ -381,17 +423,21 @@ class Explorer:
         found, count = [], {}
         for e in sorted((e for e in screen.elements if e.clickable and e.enabled), key=lambda e: (e.box.y1, e.box.x1)):
             box = visible_box(e, screen)
+            if is_ios_status(e, screen) or (screen.platform == "ios" and e.rid == iphone.BACK_BUTTON):
+                continue
             if box is None or box.width * box.height > BACKDROP * screen.width * screen.height:
                 continue
             name = _name(e, screen)
             point = _free_point(e, box, screen)
-            if e.is_field and point:
+            is_risky = self._plan.leaves_alone(name, _every_word(e, screen))
+            # An iPhone does not say whether a box of text is for typing, and it may hold a link.
+            if e.is_field and point and not (e.kind == TEXT_VIEW and is_risky):
                 found.append(Action(f"Tap the field {_short(name) or 'with no name'}", ("field", name), "field", point))
                 continue
             if not name:
                 self.unnamed.add((round(e.box.x1), round(e.box.y1), _marks(screen)))
                 continue
-            if self._plan.leaves_alone(name, _every_word(e, screen)):
+            if is_risky:
                 self.left_alone[_short(name)] = None
                 continue
             if point is None:
@@ -405,13 +451,18 @@ class Explorer:
 
 def _scroll(screen: Screen) -> Callable[[int], Action] | None:
     areas = [e.box for e in screen.elements if e.scrollable and "Horizontal" not in e.kind and "Pager" not in e.kind
-             and e.box.height >= MIN_SCROLL_HEIGHT * screen.height]
+             and e.box.height >= MIN_SCROLL_HEIGHT * screen.height and _has_more_below(e, screen)]
     if not areas:
         return None
     box = max(areas, key=lambda b: b.width * b.height)
     x = round((box.x1 + box.x2) / 2)
     low, high = round(box.y1 + box.height * 0.8), round(box.y1 + box.height * 0.25)
     return lambda scrolls: Action("Scroll down", ("scroll", scrolls), "scroll", (x, low), (x, high))
+
+
+def _has_more_below(area: Element, screen: Screen) -> bool:
+    """An iPhone marks every page as scrolling, so what is on it must reach past the bottom."""
+    return screen.platform != "ios" or any(area.index in e.ancestors and e.box.y2 > area.box.y2 + 1 for e in screen.elements)
 
 
 def _name(e: Element, screen: Screen) -> str:
@@ -435,6 +486,16 @@ def _free_point(e: Element, box: Box, screen: Screen) -> tuple[int, int] | None:
         if not any(o.x1 <= x <= o.x2 and o.y1 <= y <= o.y2 for o in others):
             return round(x), round(y)
     return None
+
+
+def _back_point(screen: Screen) -> tuple[int, int] | None:
+    """Where an iPhone app's Back button can be pressed, or None if something may lie over it."""
+    buttons = [e for e in screen.elements if e.rid == iphone.BACK_BUTTON and e.clickable and e.enabled]
+    bars = [e for e in screen.elements if e.kind == iphone.NAVIGATION_BAR]
+    if len(buttons) != 1 or len(bars) > 1 or any(e.kind in iphone.OVER_THE_PAGE for e in screen.elements):
+        return None
+    box = visible_box(buttons[0], screen)
+    return _free_point(buttons[0], box, screen) if box else None
 
 
 def _short(name: str) -> str:

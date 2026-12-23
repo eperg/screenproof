@@ -191,8 +191,7 @@ def test_a_language_with_no_known_words_is_refused_unless_they_are_given():
 
 @pytest.mark.parametrize("words, message", [
     (["explore", APP], "--test-system"),
-    (["explore", "shop", "--test-system"], "not an Android app id"),
-    (["explore", APP, "--test-system", "--platform", "ios"], "Android only"),
+    (["explore", "shop", "--test-system"], "not an app id"),
 ])
 def test_the_command_refuses_what_is_unsafe_or_impossible(words, message, capsys):
     assert cli.main(words) == 2

@@ -1,3 +1,3 @@
 """ScreenProof: run Maestro flows, check every screen, and get a marked-up PDF."""
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"

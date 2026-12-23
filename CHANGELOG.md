@@ -1,5 +1,13 @@
 # Changes
 
+## 0.4.0
+
+- `screenproof explore` works on iPhone simulators. It asks Maestro's own driver which items are buttons, on this computer only.
+- The keyboard, language and crash checks work on iPhone simulators.
+- The explorer leaves phone numbers alone.
+- Scroll bars on iPhone are no longer checked as text.
+- `examples/ios` has a demo app with faults on purpose, like the one in `examples/android`.
+
 ## 0.3.1
 
 - On iPhone, text beside an icon is no longer reported as ignoring the phone's text size when it did grow.

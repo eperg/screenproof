@@ -114,7 +114,7 @@ Exit codes: `0` passed, `1` a test failed, `2` ScreenProof could not run or had 
 screenproof explore com.example.shop --test-system --app-name "My Shop"
 ```
 
-This opens every screen it can reach in an Android app, with no flow and no AI model. It leaves alone buttons that look risky, such as pay, delete or send, and lists them in the report. **It taps real buttons, so use it only with a test system.** [More about exploring](docs/explore.md).
+This opens every screen it can reach in an Android app or on an iPhone simulator, with no flow and no AI model. It leaves alone buttons that look risky, such as pay, delete or send, and lists them in the report. **It taps real buttons, so use it only with a test system.** [More about exploring](docs/explore.md).
 
 ## Personas
 
@@ -144,7 +144,7 @@ The reports say who met each fault, for example *"Seen as Joan. Not seen as Alex
   text_size: 1.5        # 0.8 to 2.0
   theme: dark           # light or dark
   screen: [360, 740]    # width and height in dp, Android only
-  language: pt-BR       # Android 13 or later only
+  language: pt-BR       # Android 13 or later, or an iPhone simulator
 ```
 
 Good to know:
@@ -168,13 +168,13 @@ Good to know:
 | Text too pale to read | Yes | Yes | Yes |
 | [Values that must agree](docs/values.md) | Yes | Yes | Yes |
 | Text that ignores the phone's text size (with personas) | Yes | Yes | No |
-| Keyboard covering the field in use | Yes | No | No |
-| Text left untranslated (with personas) | Yes | No | No |
-| App closing unexpectedly (with `explore`) | Yes | No | No |
+| Keyboard covering the field in use | Yes | Simulator | No |
+| Text left untranslated (with personas) | Yes | Simulator | No |
+| App closing unexpectedly (with `explore`) | Yes | Simulator | No |
 | Buttons under 48 x 48 dp | Yes | No | No |
 | Buttons with no name for screen readers | Yes | No | No |
 
-Maestro does not say which items can be tapped on iOS and web, so the last two checks are for Android only. The keyboard, language and crash checks read the phone with `adb`. [How each check works](docs/checks.md) explains the rules and the known false alarms.
+Maestro does not say which items can be tapped on iOS and web, so the last two checks are for Android only. The keyboard, language and crash checks read an Android phone with `adb`, and an iPhone simulator with Apple's own tools and Maestro's driver. They do not work on a real iPhone. [How each check works](docs/checks.md) explains the rules and the known false alarms.
 
 ## Limits
 

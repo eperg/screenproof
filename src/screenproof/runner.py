@@ -15,13 +15,13 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import __version__, checks, compare
+from . import __version__, checks, compare, iphone
 from . import screen as screens
 from .android import density as android_density
 from .android import keyboard_top
 from .android import language as android_language
 from .browser import Browser, StrayPage
-from .explore import Exploration, ExploreError, Explorer, OutsideApp, Phone
+from .explore import Exploration, ExploreError, Explorer, IPhone, OutsideApp, Phone
 from .flows import Flow
 from .maestro import WEB_DEVICE, Device, Maestro, MaestroError
 from .personas import Persona, PersonaError, applied, keep_language
@@ -200,12 +200,14 @@ class _Recorder:
 
         def peek() -> screens.Screen:
             size = self.screens[-1]["width"], self.screens[-1]["height"]
-            return screens.parse(self._maestro.inspect(device.id), False, size, None, keyboard_top(device.id))
+            tree = self._read(device)
+            return screens.parse(tree, False, size, None, _keyboard(device, tree))
 
         say(f"\n{plan.name}  [{device.platform}]")
-        explorer, phone = None, Phone(self._maestro, device.id, plan.app)
+        is_iphone = device.platform == "ios"
+        explorer, phone = None, (IPhone if is_iphone else Phone)(self._maestro, device.id, plan.app)
         try:
-            plan.check_languages([android_language(device.id, plan.app)])
+            plan.check_languages([(iphone.language if is_iphone else android_language)(device.id, plan.app)])
             explorer = Explorer(plan, phone, look, peek, lambda text: say(self._clean(text)))
             why = explorer.run()
         except (MaestroError, ExploreError, OutsideApp) as error:
@@ -248,9 +250,10 @@ class _Recorder:
             window_width = self._browser.window_width() or window_width
             self.web_width_estimated = self.web_width_estimated or window_width is None
         image = Image.open(io.BytesIO(picture)).convert("RGB")
-        keyboard = keyboard_top(device.id) if device.platform == "android" else None
+        keyboard = _keyboard(device, tree)
         self._parsed = parsed = screens.parse(tree, is_web, image.size, window_width, keyboard)
-        shown = (device.id, keyboard, [replace(e, focused=False) for e in parsed.elements])
+        own = [replace(e, focused=False) for e in parsed.elements if not screens.is_ios_status(e, parsed)]
+        shown = (device.id, keyboard, own)
         look = hashlib.sha256(repr(shown).encode()).hexdigest()
         if look in self._by_look:
             return self._by_look[look]
@@ -268,16 +271,20 @@ class _Recorder:
 
     def _settled(self, device: Device) -> tuple[dict, bytes]:
         """The screen and its picture, once two readings in a row agree."""
-        before = self._maestro.inspect(device.id)
+        before = self._read(device)
         picture = b""
         for _ in range(SETTLE_TRIES):
             time.sleep(SETTLE_PAUSE)
             picture = self._maestro.screenshot(device.id)
-            after = self._maestro.inspect(device.id)
+            after = self._read(device)
             if after == before:
                 break
             before = after
         return before, picture
+
+    def _read(self, device: Device) -> dict:
+        tree = self._maestro.inspect(device.id)
+        return iphone.with_kinds(tree, iphone.items(device.id)) if device.platform == "ios" else tree
 
     def _density(self, device: Device) -> float | None:
         if device.platform != "android":
@@ -319,6 +326,11 @@ class _Recorder:
             "screen": screen_id, "box": box, "also_on": also_on, "seen_by": seen, "source": "check",
         })
         return len(self.findings) - 1
+
+
+def _keyboard(device: Device, tree: dict) -> float | None:
+    """Where the on-screen keyboard starts, in the screen's own units, or None if it is closed."""
+    return keyboard_top(device.id) if device.platform == "android" else tree.get("keyboard_top")
 
 
 def _test(flow: Flow | Exploration, device: Device, steps: list[dict], failure: str | None, seconds: int) -> dict:

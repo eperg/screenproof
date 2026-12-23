@@ -41,9 +41,11 @@ Reported when neither the button nor anything inside it has text or a descriptio
 
 Compares the colour of the letters with the plain colour behind them. Reported below a contrast of 3 to 1, which is the least the accessibility guidelines (WCAG) allow for large text. Small text should reach 4.5, but smooth edges make thin letters measure paler than they are, so text between 3 and 4.5 is not reported. Text on pictures and on disabled buttons is skipped.
 
-## The keyboard covers the field (high, Android)
+## The keyboard covers the field (high, Android and iPhone simulator)
 
 Reported when the keyboard is open and less than half of the field in use is in view. Maestro leaves out what the keyboard covers, so a hidden field is noticed by its absence.
+
+An iPhone does not say which field is in use. There, it is reported only when a field is covered and no other field is in view.
 
 Known false alarm: an app that opens the keyboard with no field in use.
 
@@ -55,13 +57,13 @@ See [values that must agree](values.md).
 
 Measures the letters for the persona with the smallest text and again for one whose text is at least 1.25 times larger. Reported when three or more pieces of text on a screen, and at least half of those compared, did not grow.
 
-## Text is not translated (medium, with personas, Android)
+## Text is not translated (medium, with personas, Android and iPhone simulator)
 
 Reported when a persona with another language sees text of two or more words that the first persona also saw. Names of people, places and products are false alarms.
 
 ## The app closed unexpectedly (high, with explore)
 
-Read from Android's own record of crashes.
+On Android this is read from the phone's own record of crashes. On an iPhone simulator it means the app stopped running.
 
 ## Test step failed (high)
 

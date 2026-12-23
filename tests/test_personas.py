@@ -294,7 +294,7 @@ def test_the_language_is_set_for_the_app_kept_and_put_back(monkeypatch, phone, b
 
 def test_a_language_that_cannot_be_set_is_noted(monkeypatch, phone):
     FakeLanguages(monkeypatch, phone, "", answer=None)
-    for device, apps, words in ((PHONE, ["demo"], "older than Android 13"), (PHONE, [], "app's id"), (SIMULATOR, ["demo"], "Android 13")):
+    for device, apps, words in ((PHONE, ["demo"], "older than Android 13"), (PHONE, [], "app's id"), (SIMULATOR, ["demo"], "on an iPhone simulator")):
         with applied(device, GRETA, apps) as notes:
             assert words in notes[0]
 

@@ -132,15 +132,13 @@ def _explore(arguments: argparse.Namespace) -> int:
     if not arguments.test_system:
         raise explore.ExploreError("The explorer taps real buttons. If the app uses a test system and made-up accounts, "
                                    "add --test-system. Never explore an app that uses live data.")
-    if not re.fullmatch(r"[A-Za-z]\w*(\.\w+)+", arguments.app):
-        raise explore.ExploreError(f"{arguments.app} is not an Android app id, such as com.example.shop.")
-    if arguments.platform == "ios":
-        raise explore.ExploreError("The explorer works on Android only.")
+    if not re.fullmatch(r"[A-Za-z][\w-]*(\.[\w-]+)+", arguments.app):
+        raise explore.ExploreError(f"{arguments.app} is not an app id, such as com.example.shop.")
     first = [load_flow(arguments.start)] if arguments.start else []
     plan = explore.Exploration(arguments.app, arguments.max_screens, arguments.minutes,
                                avoid=tuple(arguments.avoid), covers=tuple(arguments.avoid_covers),
                                allow=tuple(arguments.allow))
-    return _run(arguments, [*first, plan], "android")
+    return _run(arguments, [*first, plan], arguments.platform)
 
 
 def _run(arguments: argparse.Namespace, flows: list, platform: str | None) -> int:
