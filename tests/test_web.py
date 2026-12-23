@@ -2,12 +2,15 @@
 
 import functools
 import http.server
+import json
 import os
 import shutil
 import subprocess
 import threading
 import time
+from html import escape
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -637,13 +640,57 @@ RUNNING = """<style>body{margin:20px;font:16px sans-serif}</style><p><b>Perforat
 FAULTY = """<style>body{margin:20px;font:16px sans-serif}</style><p style="position:relative;height:30px">
 <span style="position:absolute;left:0">Seven pounds</span><span style="position:absolute;left:50px">Was nine pounds</span></p>"""
 
+COLLIDING = """<style>body{margin:20px;font:16px sans-serif}</style><div style="display:flex"><p style="width:90px;margin:0;
+white-space:nowrap">Subscription renewal price</p><p style="margin:0">&pound;49 a month</p></div>"""
+REPEATED = FAULTY.replace("Seven pounds", "Add to basket").replace("Was nine pounds", "Total due today") + "<p>Add to basket</p>"
+
 
 @pytest.mark.parametrize("html, finding, is_running", [
     (RUNNING, Finding("spill", "Perforated pipe", "", Box(18, 18, 230, 40)), True),
     (RUNNING, Finding("overlap", "Urgeq Editorial Team / 5 November 2026", "", Box(0, 0, 1, 1)), True),
     (FAULTY, Finding("overlap", "Seven pounds / Was nine pounds", "", Box(0, 0, 1, 1)), False),
     (FAULTY, Finding("spill", "Was nine pounds", "", Box(68, 18, 230, 40)), False),
+    (COLLIDING, Finding("spill", "Subscription renewal price", "", Box(18, 18, 230, 40)), False),
+    (REPEATED, Finding("overlap", "Add to basket / Total due today", "", Box(0, 0, 1, 1)), False),
     (FAULTY, Finding("overlap", "Seven pounds / Unknown", "", Box(0, 0, 1, 1)), False),
 ])
 def test_a_bold_word_or_a_wrapped_link_is_not_a_fault(page, html, finding, is_running):
     assert is_running_text(finding, page(html)._page.words(1)) is is_running
+
+
+def _sandboxed(script):
+    """Frames that Chrome starts without holding them, so that their first request may come before the fence."""
+    words = f"<script>{script}</script>"
+    return "<html lang=en><body><h1>Our shop today</h1>" + "".join([
+        f'<iframe sandbox="allow-scripts" srcdoc="{escape(words)}"></iframe>' * 4,
+        f'<iframe sandbox="allow-scripts" src="data:text/html,{quote(words)}"></iframe>' * 2,
+        f"<script>for (let i = 0; i < 3; i++) {{ const f = document.createElement('iframe'); f.sandbox = 'allow-scripts';"
+        f"f.srcdoc = {json.dumps(words).replace('</', '<' + chr(92) + '/')}; document.body.append(f) }}</script>",
+    ]) + "</body></html>"
+
+
+@pytest.mark.parametrize("looks_only", [False, True])
+def test_a_sandboxed_frame_cannot_send_before_the_fence_is_up(chrome, site, other, monkeypatch, looks_only):
+    sends = "".join(f"fetch('{a}/DANGER', {{method: 'POST', mode: 'no-cors'}});" for a in (site[0], other[0]))
+    monkeypatch.setitem(PAGES, "/frames.html", _sandboxed(sends + f"fetch('{site[0]}/frame-ran', {{mode: 'no-cors'}})"))
+    fence = Fence(f"{site[0]}/frames.html", **({"looks_only": True} if looks_only else {}))
+    page = Page(FakeMaestro(), Browser(os.getpid()))
+    page.prepare(None, fence)
+    Website(page, fence).restart()
+    time.sleep(0.8)
+    page.release()
+    assert not [a for a in site[1] + other[1] if "DANGER" in a]
+    assert "GET /frame-ran" in site[1]
+
+
+def test_a_sandboxed_frame_opens_no_live_line_on_a_live_site(chrome, site, monkeypatch):
+    script = (f"fetch('{site[0]}/frame-ran', {{mode: 'no-cors'}});"
+              f"try {{ new WebSocket('{site[0].replace('http', 'ws')}/SOCKET') }} catch {{}}")
+    monkeypatch.setitem(PAGES, "/frames.html", _sandboxed(script))
+    fence = Fence(f"{site[0]}/frames.html", looks_only=True)
+    page = Page(FakeMaestro(), Browser(os.getpid()))
+    page.prepare(None, fence)
+    Website(page, fence).restart()
+    time.sleep(0.8)
+    page.release()
+    assert "GET /frame-ran" in site[1] and "GET /SOCKET" not in site[1]

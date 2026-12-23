@@ -80,9 +80,9 @@ class Page:
         self.channel.ask("Runtime.enable")
         self._dress()
         if self._fence:
-            self.windows = Channel(self.browser.address())
-            self.windows.close_new_windows()
             self.channel.put_up(self._fence)
+            self.windows = Channel(self.browser.address())
+            self.windows.guard_browser(self.channel)
 
     def release(self) -> None:
         """Chrome drops every setting made here when the line closes."""

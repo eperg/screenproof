@@ -47,6 +47,8 @@ screenproof explore https://www.example.com --look-only --app-name "My Site"
 
 **It cannot know what an address does.** If your site changes something when an ordinary-looking address is opened, opening it will do that, as it would for a search engine.
 
+**It cannot stop every video-call connection.** WebRTC is switched off in the page itself, but a sandboxed frame inside it can still open a connection when the page loads.
+
 A cookie notice stays on the screen, because closing it would mean pressing a button. Pages that need to send data before they show anything may look empty. Use it only on a site that is yours or that you may test.
 
 ## What it leaves alone

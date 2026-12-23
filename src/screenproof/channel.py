@@ -6,6 +6,7 @@ it is sent. The words on buttons are only the first defence.
 
 from __future__ import annotations
 
+import base64
 import itertools
 import json
 import re
@@ -65,7 +66,22 @@ NO_LIVE_LINES = """(() => {
   Object.assign(closed, {CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3});
   globalThis.WebSocket = closed;
   for (const name of ['WebTransport', 'WebSocketStream', 'RTCPeerConnection', 'webkitRTCPeerConnection']) {
-    globalThis[name] = undefined;
+    if (globalThis[name]) globalThis[name] = undefined;
+  }
+  if (!globalThis.document || location.protocol === 'about:') return;
+  // Frames that the page writes itself inherit this rule, and some of them start before a script can be put in them.
+  const html = document.createElement('html'), head = document.createElement('head'), rule = document.createElement('meta');
+  rule.httpEquiv = 'Content-Security-Policy';
+  rule.content = "connect-src http: https: data: blob:";
+  if (document.documentElement) {
+    document.documentElement.prepend(head);
+    head.append(rule);
+    head.remove();
+  } else {
+    document.append(html);
+    html.append(head);
+    head.append(rule);
+    html.remove();
   }
   if (globalThis.ServiceWorkerContainer) ServiceWorkerContainer.prototype.register = () => new Promise(() => {});
 })()"""
@@ -265,8 +281,11 @@ class Channel:
         except MaestroError:
             return  # the page or the browser has gone, and the site with it
 
-    def close_new_windows(self) -> None:
-        """For the line to the browser itself: a new window is held before it asks for anything, and closed."""
+    def guard_browser(self, page: Channel) -> None:
+        """For the line to the browser itself. Some frames start before the page's own fence reaches them, so what they
+        ask for is judged here again. A new window is held before it asks for anything, and closed."""
+        self._fence, self._main_frame, self.refused = page._fence, page._main_frame, page.refused
+        self.ask("Fetch.enable", patterns=[{"urlPattern": "*"}])
         self.ask("Target.setAutoAttach", autoAttach=True, waitForDebuggerOnStart=True, flatten=True, filter=[{"type": "page"}])
 
     def _tell(self, method: str, session: str | None = None, **details) -> None:
@@ -335,7 +354,8 @@ class Channel:
         """For a counter: an empty answer, as a page may show an error if it gets none."""
         headers = {"Access-Control-Allow-Origin": self._fence.site, "Access-Control-Allow-Credentials": "true",
                    "Access-Control-Allow-Headers": "content-type", "Content-Type": "text/javascript"}
-        self._tell("Fetch.fulfillRequest", session, requestId=number, responseCode=200,
+        nothing = base64.b64encode(b"{}").decode()  # can be read as data and as a script
+        self._tell("Fetch.fulfillRequest", session, requestId=number, responseCode=200, body=nothing,
                    responseHeaders=[{"name": k, "value": v} for k, v in headers.items()])
 
     def _meet(self, details: dict) -> None:

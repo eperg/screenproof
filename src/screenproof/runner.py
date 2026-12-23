@@ -29,7 +29,7 @@ from .personas import Persona, PersonaError, applied, keep_language
 from .web import Page, Website
 
 FIRST_ERROR_STATUS = 400
-MAY_BE_OURS = " ScreenProof had just stopped a request from this page, which may be the cause."
+MAY_BE_OURS = " ScreenProof had stopped a request or left out analytics on this page, which may be the cause."
 SETTLE_TRIES = 12
 SETTLE_PAUSE = 0.4
 MIN_SECRET_LENGTH = 3
