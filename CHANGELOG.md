@@ -1,5 +1,9 @@
 # Changes
 
+## 0.5.1
+
+- In the screen map, the larger view of a picture now shows the red marks and lists the faults. Before, only the small picture had them.
+
 ## 0.5.0
 
 - `screenproof explore` works on websites. Chrome refuses other sites, new windows, forms, downloads and any request that could change something. A site that is not on this computer must be named with `--test-site`.

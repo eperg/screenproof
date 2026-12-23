@@ -213,7 +213,21 @@ def test_all_three_reports_are_built(two_people):
     assert "<b>" not in page and "&lt;b&gt;" in page
     assert "Alex" in page and "Margaret" in page
     for link in [*re.findall(r"\]\(([^)]+)\)", words), *re.findall(r'(?:src|href)="([^"]+)"', page)]:
-        assert (out / link).exists(), link
+        assert f'id="{link[1:]}"' in page if link.startswith("#") else (out / link).exists(), link
+    assert len(set(ids := re.findall(r' id="([^"]+)"', page))) == len(ids)
+
+
+def test_the_larger_view_of_a_screen_has_the_same_marks_as_the_small_one(two_people):
+    out, results = two_people
+    page = screenmap.build(results, out / "map.html").read_text()
+    marked = [f for f in results["findings"] if f["box"]]
+    assert marked
+    for finding in marked:
+        small = re.search(rf'<a class=shot[^>]* href="#{finding["screen"]}">(.*?)</a>', page).group(1)
+        large = re.search(rf'<section class=full id="{finding["screen"]}">(.*?)</section>', page).group(1)
+        marks = re.findall(r"<i .*?</i>", small)
+        assert marks and marks == re.findall(r"<i .*?</i>", large)
+        assert finding["title"] in large
 
 
 def test_the_reports_still_build_from_results_made_before_personas(two_people):
