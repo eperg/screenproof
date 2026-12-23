@@ -1,5 +1,13 @@
 # Changes
 
+## 0.5.0
+
+- `screenproof explore` works on websites. Chrome refuses other sites, new windows, forms, downloads and any request that could change something. A site that is not on this computer must be named with `--test-site`.
+- Personas work on the web: screen size, text size, dark mode and language.
+- New checks on the web: pages that do not load or are left empty, pictures that do not load, and script errors.
+- Web pictures come from Chrome, so they show the page at the persona's size.
+- `examples/site` has a demo website with faults on purpose.
+
 ## 0.4.0
 
 - `screenproof explore` works on iPhone simulators. It asks Maestro's own driver which items are buttons, on this computer only.

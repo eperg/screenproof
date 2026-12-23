@@ -36,15 +36,18 @@ TITLES = {
     "low-contrast": "Text is hard to read against its background",
     "keyboard-covers": "The keyboard covers the field",
     "crash": "The app closed unexpectedly",
+    "broken-page": "The page did not load properly",
+    "broken-image": "A picture did not load",
+    "page-error": "The page has a script error",
     "values-differ": "Two screens show different values",
-    "fixed-text": "Text ignores the phone's text size",
+    "fixed-text": "Text ignores the reader's text size",
     "untranslated": "Text is not translated",
 }
 SEVERITIES = {
     "failed-step": "high", "overlap": "medium", "off-screen": "medium", "cut-off": "medium",
     "spill": "medium", "no-name": "medium", "small-target": "low",
     "low-contrast": "medium", "keyboard-covers": "high", "crash": "high", "values-differ": "high",
-    "fixed-text": "medium", "untranslated": "medium",
+    "fixed-text": "medium", "untranslated": "medium", "broken-page": "high", "broken-image": "medium", "page-error": "medium",
 }
 
 

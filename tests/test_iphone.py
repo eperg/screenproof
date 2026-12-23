@@ -274,7 +274,7 @@ def test_no_answer_about_the_language_is_not_taken_for_none_set(monkeypatch, eve
 
 def actions(*pairs):
     screen = on_screen(item(TEXT, (20, 120, 200, 150), "Page"), *pairs)
-    phone = type("Phone", (), {"restart": lambda _s: None, "is_in_app": lambda _s: True, "has_crashed": lambda _s: False,
+    phone = type("Phone", (), {"start_label": "Start the app", "restart": lambda _s: None, "is_in_app": lambda _s: True, "has_crashed": lambda _s: False,
                                "act": lambda s, a: s.done.append(a.label), "close_keyboard": lambda _s: True})()
     phone.done = []
     Explorer(Exploration(APP), phone, lambda _l: ("s001", screen), lambda: screen, lambda _t: None).run()

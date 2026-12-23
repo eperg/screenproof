@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import android, iphone
 from .layers import visible_box
@@ -78,6 +79,10 @@ class OutsideApp(Exception):
     """Another app is in front, so its screen must not be kept."""
 
 
+class BlankPage(OutsideApp):
+    """Nothing is left on the page, so there is nothing to look at."""
+
+
 @dataclass(frozen=True)
 class Exploration:
     """Takes the place of a flow in a run."""
@@ -88,18 +93,20 @@ class Exploration:
     covers: tuple[str, ...] = ()  # languages that the added words are enough for
     allow: tuple[str, ...] = ()  # full names of buttons that are safe although a word says otherwise
     name: str = "Explore"
-    is_web: bool = False
+    is_web: bool = False  # then the app is the address of a site
+    lets_send: bool = False  # whether a site's own scripts may send data to it
+    safe_paths: tuple[str, ...] = ()  # addresses on the site that are safe although they look risky
     is_split: bool = True
     steps: tuple = ()
     typed: tuple[str, ...] = ()
 
     @property
     def path(self) -> Path:
-        return Path(self.app)
+        return Path(urlsplit(self.app).hostname or "website") if self.is_web else Path(self.app)
 
     @property
-    def app_id(self) -> str:
-        return self.app
+    def app_id(self) -> str | None:
+        return None if self.is_web else self.app
 
     def leaves_alone(self, name: str, everything: str = "") -> bool:
         """Whether a button may do harm, from its name and from every word on it or given to it by the developer."""
@@ -115,10 +122,13 @@ class Exploration:
         return any(re.search(re.escape(w) if len(w) >= ANYWHERE or w[0] >= "\u0600" else rf"\b{re.escape(w)}", text, re.I)
                    for w in words)
 
+    def knows(self, language: str) -> bool:
+        known = {*AVOID_BY_LANGUAGE, *(c.casefold() for c in self.covers)}
+        return re.split("[-_]", language.casefold())[0] in known
+
     def check_languages(self, languages: list[str | None]) -> None:
         """Stops an exploration in a language whose word for "delete" we do not know."""
-        known = {*AVOID_BY_LANGUAGE, *(c.casefold() for c in self.covers)}
-        unknown = [v for v in languages if v and v.casefold().split("-")[0] not in known]
+        unknown = [v for v in languages if v and not self.knows(v)]
         if unknown:
             code = unknown[0].split("-")[0]
             raise ExploreError(f"ScreenProof does not know which buttons are risky in the language {unknown[0]}. "
@@ -130,7 +140,7 @@ class Exploration:
 class Action:
     label: str
     key: tuple
-    kind: str  # tap, field or scroll
+    kind: str  # tap, field, scroll, or open for the address of a web page
     point: tuple[int, int] = (0, 0)  # in the phone's own pixels, not those of the picture, which may be smaller
     end: tuple[int, int] = (0, 0)
 
@@ -144,6 +154,7 @@ class Place:
     tried: set[tuple] = field(default_factory=set)
     todo: list[Action] = field(default_factory=list)
     is_lost: bool = False
+    address: str = ""
 
     @property
     def scrolls(self) -> int:
@@ -159,6 +170,9 @@ def _trailing_scrolls(path: tuple[Action, ...]):
 
 class Phone:
     """The few things the explorer does to a phone."""
+
+    start_label = "Start the app"
+    elsewhere = "another app"
 
     def __init__(self, maestro: Maestro, device_id: str, app: str):
         self._maestro, self._id, self.app = maestro, device_id, app
@@ -262,6 +276,9 @@ class Explorer:
         self._keyboard_open = False
         self._missed = 0
         self._screens: set[str] = set()
+        self._opened: set[tuple] = set()  # links, which lead to the same page wherever they are
+        self.other_sites: set[str] = set()
+        self.unknown_languages: set[str] = set()
 
     def run(self) -> str:
         """Explores until nothing is left or a limit is reached, and says which."""
@@ -285,7 +302,7 @@ class Explorer:
 
     def _next(self) -> Place | None:
         for place in self.places:  # a scrolled screen shares what was tried with the screen it belongs to
-            place.todo = [a for a in place.todo if a.key not in place.tried]
+            place.todo = [a for a in place.todo if a.key not in place.tried and a.key not in self._opened]
         open_places = [p for p in self.places if p.todo and not p.is_lost]
         if self._here in open_places:
             return self._here
@@ -297,14 +314,14 @@ class Explorer:
         for _ in range(START_TRIES):
             self._phone.restart()
             try:
-                self._arrive("Start the app", ())
+                self._arrive(self._phone.start_label, ())
                 return
             except OutsideApp:
                 continue
         raise MaestroError(f"Another app keeps opening over {self._plan.app}.")
 
-    def _arrive(self, label: str, path: tuple[Action, ...], page: Place | None = None) -> Place:
-        """Looks at the screen and finds it among the known ones, or adds it."""
+    def _arrive(self, label: str, path: tuple[Action, ...], page: Place | None = None, pressed_on: Place | None = None) -> Place:
+        """Looks at the screen and finds it among the known ones, or adds it. A press may have left it where it was."""
         screen_id, screen = self._look(label)
         self._keyboard_open = screen.keyboard_top is not None
         self._screens.add(screen_id)
@@ -312,9 +329,14 @@ class Explorer:
         self._say(f"  ok    {label}")
         marks = _marks(screen)
         scrolls = sum(1 for _ in _trailing_scrolls(path))
-        place = next((p for p in self.places if p.scrolls == scrolls and _alike(p.marks, marks)), None)
+        if screen.address:
+            self._opened.add(("go", screen.address))
+        same_page = [p for p in self.places if (p.scrolls, p.address) == (scrolls, screen.address)]
+        if pressed_on and pressed_on.address == screen.address:
+            same_page = [pressed_on, *same_page]
+        place = next((p for p in same_page if _alike(p.marks, marks)), None)
         if place is None:
-            place = Place(marks, path, page)
+            place = Place(marks, path, page, address=screen.address)
             if page:
                 place.tried = page.tried
             self.places.append(place)
@@ -332,6 +354,8 @@ class Explorer:
         if action.key in place.tried:
             return
         place.tried.add(action.key)
+        if action.key[0] == "go":
+            self._opened.add(action.key)
         now = self._now(action)
         if now is None:
             self._missed += 1
@@ -345,8 +369,8 @@ class Explorer:
             if not self._phone.is_in_app():
                 raise OutsideApp
             self._follow(place, now)
-        except OutsideApp:
-            self._come_back(now)
+        except OutsideApp as reason:
+            self._come_back(now, isinstance(reason, BlankPage))
 
     def _follow(self, place: Place, action: Action) -> None:
         """Looks at where an action led."""
@@ -357,7 +381,10 @@ class Explorer:
             return
         page = (place.page or place) if action.kind == "scroll" else None
         before = place.marks
-        arrived = self._arrive(action.label, (*place.path, action), page)
+        # A web page that a link leads to can be opened again by its address, with no need for the way there.
+        is_link = action.key[0] == "go"
+        path = (Action(f"Open {_short(urlsplit(action.key[1]).path)}", action.key, "open"),) if is_link else (*place.path, action)
+        arrived = self._arrive(action.label, path, page, None if action.kind == "scroll" else place)
         if action.kind == "scroll" and arrived is not place and arrived.marks == before:
             arrived.todo = []
 
@@ -368,10 +395,13 @@ class Explorer:
         self.crashes.append((action.label, last))
         self._start()
 
-    def _come_back(self, action: Action) -> None:
+    def _come_back(self, action: Action, is_blank: bool) -> None:
         """Another app is in front. It is not looked at, as its screens are not the app's."""
-        self.left_app[action.label] = None
-        self._say(f"  left  {action.label}: opened another app")
+        if is_blank:
+            self._say(f"  FAIL  {action.label}: the page was empty")
+        else:
+            self.left_app[action.label] = None
+            self._say(f"  left  {action.label}: opened {self._phone.elsewhere}")
         self._phone.leave_other_app()
         self._here = None
         if not self._phone.is_in_app():
@@ -388,12 +418,18 @@ class Explorer:
                         return True
                 except OutsideApp:
                     pass
-        self._start()
+        if not (target.path and target.path[0].kind == "open"):
+            self._start()
         for number, action in enumerate(target.path, 1):
-            now = self._now(action) if self._clock() < self._deadline else None
-            if now is None:
+            if self._clock() >= self._deadline:
                 return False
-            self._phone.act(now)
+            if action.kind == "open":
+                self._phone.open(action.key[1])
+            else:
+                now = self._now(action)
+                if now is None:
+                    return False
+                self._phone.act(now)
             if self._phone.has_crashed() or not self._phone.is_in_app():
                 self._here = None
                 return False
@@ -421,15 +457,21 @@ class Explorer:
 
     def _actions(self, screen: Screen, scrolls: int) -> list[Action]:
         found, count = [], {}
+        if screen.language and not self._plan.knows(screen.language):
+            self.unknown_languages.add(screen.language)
+            return []
         for e in sorted((e for e in screen.elements if e.clickable and e.enabled), key=lambda e: (e.box.y1, e.box.x1)):
             box = visible_box(e, screen)
             if is_ios_status(e, screen) or (screen.platform == "ios" and e.rid == iphone.BACK_BUTTON):
                 continue
+            if e.leads_away:
+                self.other_sites.add(_name(e, screen) or "a link with no name")
+                continue
             if box is None or box.width * box.height > BACKDROP * screen.width * screen.height:
                 continue
             name = _name(e, screen)
-            point = _free_point(e, box, screen)
-            is_risky = self._plan.leaves_alone(name, _every_word(e, screen))
+            point = e.point if screen.platform == "web" else _free_point(e, box, screen)
+            is_risky = e.is_risky or self._plan.leaves_alone(name, _every_word(e, screen))
             # An iPhone does not say whether a box of text is for typing, and it may hold a link.
             if e.is_field and point and not (e.kind == TEXT_VIEW and is_risky):
                 found.append(Action(f"Tap the field {_short(name) or 'with no name'}", ("field", name), "field", point))
@@ -444,7 +486,8 @@ class Explorer:
                 self.covered.add((name, _marks(screen)))
                 continue
             count[name] = count.get(name, 0) + 1
-            found.append(Action(f"Tap {_short(name)}", ("tap", name, count[name]), "tap", point))
+            key = ("go", e.link) if e.link else ("tap", name, count[name])
+            found.append(Action(f"Tap {_short(name)}", key, "tap", point))
         scroll = _scroll(screen) if scrolls < MAX_SCROLLS else None
         return [*found, *([scroll(scrolls)] if scroll else [])]
 

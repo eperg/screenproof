@@ -131,8 +131,8 @@ def _personas(pdf: FPDF, results: dict) -> None:
     if not results.get("personas"):
         return
     _heading(pdf, "Personas", 45)
-    _paragraph(pdf, "Each test was run once for each person below, with the phone set up their way. "
-                    "They are phone settings, not AI or real testers.", GREY, 9)
+    _paragraph(pdf, "Each test was run once for each person below, with the phone or browser set up their way. "
+                    "They are settings, not AI or real testers.", GREY, 9)
     pdf.ln(2)
     for person in results["personas"]:
         if pdf.get_y() > pdf.h - 45:
@@ -142,7 +142,7 @@ def _personas(pdf: FPDF, results: dict) -> None:
                      for f in results["findings"])
         _paragraph(pdf, f"{person['name']}: {sum(t['ok'] for t in tests)} of {len(tests)} tests passed, "
                         f"{faults} fault{'' if faults == 1 else 's'} seen", style="B")
-        _paragraph(pdf, f"{person['about']} Phone set to {person['settings']}.".strip(), size=9)
+        _paragraph(pdf, f"{person['about']} Set to {person['settings']}.".strip(), size=9)
         for note in person["notes"]:
             _paragraph(pdf, note, AMBER, 9)
         pdf.ln(2)
@@ -177,6 +177,9 @@ def _tests(pdf: FPDF, results: dict) -> None:
         pdf.ln(2.5)
 
 
+MOST_NAMED = 5
+
+
 def explored_lines(test: dict) -> list[str]:
     """What the explorer did and, as important, what it did not."""
     seen, about = len({s["screen"] for s in test["steps"] if s["screen"]}), test["explored"]
@@ -187,8 +190,19 @@ def explored_lines(test: dict) -> list[str]:
         lines.append(f"Not tapped, because they have no name: {about['unnamed']}.")
     if about.get("covered"):
         lines.append(f"Not tapped, because another button covers them: {about['covered']}.")
+    if about.get("other_sites"):
+        lines.append(f"Links to other sites, an email or a phone call, which were not opened: {about['other_sites']}.")
+    if about.get("refused"):
+        after = ", ".join(about["refused_after"][:MOST_NAMED]) or "opening a page"
+        more = len(about["refused"]) - MOST_NAMED
+        stopped = ", ".join(about["refused"][:MOST_NAMED]) + (f" and {more} more" if more > 0 else "")
+        lines.append(f"Requests stopped because they could change something: {stopped}. They came after: {after}.")
+    if about.get("unknown_languages"):
+        lines.append("Pages where nothing was tapped, as it has no risky words for their language: "
+                     + ", ".join(about["unknown_languages"]) + ".")
+    away = "Led to another site or a new window" if test.get("is_web") else "Opened another app"
     if about["opened_other_apps"]:
-        lines.append("Opened another app, which was not checked: " + ", ".join(about["opened_other_apps"]) + ".")
+        lines.append(f"{away}, which was not checked: " + ", ".join(about["opened_other_apps"]) + ".")
     if about["not_reached"]:
         lines.append(f"Seen but not tried, because the app had moved on or the way back was lost: {about['not_reached']}.")
     return lines

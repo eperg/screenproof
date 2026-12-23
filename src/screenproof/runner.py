@@ -21,11 +21,15 @@ from .android import density as android_density
 from .android import keyboard_top
 from .android import language as android_language
 from .browser import Browser, StrayPage
-from .explore import Exploration, ExploreError, Explorer, IPhone, OutsideApp, Phone
+from .channel import Fence
+from .explore import BlankPage, Exploration, ExploreError, Explorer, IPhone, OutsideApp, Phone
 from .flows import Flow
 from .maestro import WEB_DEVICE, Device, Maestro, MaestroError
 from .personas import Persona, PersonaError, applied, keep_language
+from .web import Page, Website
 
+FIRST_ERROR_STATUS = 400
+MAY_BE_OURS = " ScreenProof had just stopped a request from this page, which may be the cause."
 SETTLE_TRIES = 12
 SETTLE_PAUSE = 0.4
 MIN_SECRET_LENGTH = 3
@@ -96,11 +100,7 @@ def run(maestro: Maestro, flows: Sequence[Flow | Exploration], device: Device | 
 
 def _rounds(flows: Sequence[Flow | Exploration],
             personas: Sequence[Persona]) -> list[tuple[Persona | None, Sequence[Flow | Exploration]]]:
-    """Web flows run once, as a persona's settings are those of a phone."""
-    if not personas:
-        return [(None, flows)]
-    web, phone = [f for f in flows if f.is_web], [f for f in flows if not f.is_web]
-    return ([(None, web)] if web else []) + ([(p, phone) for p in personas] if phone else [])
+    return [(p, flows) for p in personas] or [(None, flows)]
 
 
 def _run_round(recorder: _Recorder, persona: Persona | None, flows: Sequence[Flow | Exploration], device: Device | None,
@@ -113,7 +113,8 @@ def _run_round(recorder: _Recorder, persona: Persona | None, flows: Sequence[Flo
         try:
             if persona:
                 say(f"\nAs {persona.name}: {persona.settings}")
-            with applied(device, persona, apps) if persona else nullcontext([]) as notes:
+            needs_phone = persona and any(not f.is_web for f in flows)  # a browser is set up by itself, page by page
+            with applied(device, persona, apps) if needs_phone else nullcontext([]) as notes:
                 for flow in flows:
                     act = recorder.explore if isinstance(flow, Exploration) else recorder.run_flow
                     test, stopped = act(flow, device, say)
@@ -123,6 +124,8 @@ def _run_round(recorder: _Recorder, persona: Persona | None, flows: Sequence[Flo
         except PersonaError as error:
             stopped = f"{stopped} {error}" if stopped else str(error)
             say(f"  STOP  {error}")
+        finally:
+            recorder.page.release()
     tests += [_not_run(f, device) for f in flows[len(tests):]]
     return [{**t, "persona": persona.id if persona else None} for t in tests], stopped, notes
 
@@ -139,6 +142,7 @@ class _Recorder:
         self._options = options
         self._clean = Redactor(list(options.env.values()))
         self._browser = Browser(maestro.pid)
+        self.page = Page(maestro, self._browser)
         self.web_width_estimated = False
         self._by_look: dict[str, str] = {}
         self._by_issue: dict[tuple, int] = {}
@@ -165,9 +169,11 @@ class _Recorder:
             raise MaestroError(f"{flow.path.name} needs a phone, but no device was chosen.")
         say(f"\n{flow.name}  [{target.platform}]")
         started, steps, failure, stopped = time.time(), [], None, None
-        for step in flow.steps:
+        for number, step in enumerate(flow.steps):
             label = self._clean(step.label)
             try:
+                if flow.is_web and self._person and not number:
+                    self.page.prepare(self._person)
                 outcome = self._maestro.run(target.id, step.yaml_text, self._options.env) if step.yaml_text else None
                 ok = outcome is None or outcome.ok
                 if self._person and self._person.language:
@@ -191,26 +197,44 @@ class _Recorder:
     def explore(self, plan: Exploration, device: Device, say: Callable[[str], None]) -> tuple[dict, str | None]:
         """Opens every screen it can reach, and reports it like a test. It fails if the app closes unexpectedly."""
         self._clean = Redactor([*self._options.env.values(), *self._typed])
+        device = Device(WEB_DEVICE, "Chromium", "web") if plan.is_web else device
         started, failure, stopped, why = time.time(), None, None, "It could not start."
 
         def look(label: str) -> tuple[str, screens.Screen]:
             if self._person and self._person.language and keep_language(device, self._person, self._apps):
                 time.sleep(SETTLE_PAUSE)
-            return self._capture(device, plan, self._clean(label), phone.is_in_app), self._parsed
+            if plan.is_web and phone.is_blank():
+                last = explorer.steps[-1]["screen"] if explorer.steps else None
+                text = self._clean(label)
+                self._add_once("broken-page", text, f"The page was empty after: {text}.", last, plan.name)
+                raise BlankPage
+            screen_id = self._capture(device, plan, self._clean(label), phone.is_in_app)
+            return screen_id, phone.screen() if plan.is_web else self._parsed
 
         def peek() -> screens.Screen:
+            if plan.is_web:
+                return phone.screen()
             size = self.screens[-1]["width"], self.screens[-1]["height"]
             tree = self._read(device)
             return screens.parse(tree, False, size, None, _keyboard(device, tree))
 
         say(f"\n{plan.name}  [{device.platform}]")
-        is_iphone = device.platform == "ios"
-        explorer, phone = None, (IPhone if is_iphone else Phone)(self._maestro, device.id, plan.app)
+        explorer, phone = None, None
         try:
-            plan.check_languages([(iphone.language if is_iphone else android_language)(device.id, plan.app)])
+            if plan.is_web:
+                fence = Fence(plan.app, plan.lets_send, plan.safe_paths)
+                self.page.prepare(self._person, fence)
+                phone = Website(self.page, fence)
+                phone.restart()
+                language = phone.language()
+            else:
+                is_iphone = device.platform == "ios"
+                phone = (IPhone if is_iphone else Phone)(self._maestro, device.id, plan.app)
+                language = (iphone.language if is_iphone else android_language)(device.id, plan.app)
+            plan.check_languages([language])
             explorer = Explorer(plan, phone, look, peek, lambda text: say(self._clean(text)))
             why = explorer.run()
-        except (MaestroError, ExploreError, OutsideApp) as error:
+        except (MaestroError, ExploreError, OutsideApp, StrayPage) as error:
             failure = stopped = _short(self._clean(str(error)))
             self._append("failed-step", plan.name, failure, None, None, plan.name)
             say(f"  STOP  {failure}")
@@ -218,14 +242,19 @@ class _Recorder:
         for label, screen_id in explorer.crashes if explorer else []:
             failure = failure or "The app closed unexpectedly. See the problems found."
             self._append("crash", self._clean(label), f"It closed after: {self._clean(label)}.", screen_id, None, plan.name)
-        say(f"  {why}")
+        if not stopped:
+            say(f"  {why}")
         test = _test(plan, device, steps, failure, round(time.time() - started))
-        return {**test, "steps_total": len(steps), "explored": {
+        return {**test, "is_web": plan.is_web, "steps_total": len(steps), "explored": {
             "why_it_ended": why if not stopped else failure,
             "taps": explorer.taps if explorer else 0,
             "left_alone": [self._clean(n) for n in explorer.left_alone] if explorer else [],
             "unnamed": len(explorer.unnamed) if explorer else 0,
             "covered": len(explorer.covered) if explorer else 0,
+            "other_sites": len(explorer.other_sites) if explorer else 0,
+            "unknown_languages": sorted(explorer.unknown_languages) if explorer else [],
+            "refused": [self._clean(r) for r in phone.refused] if plan.is_web and phone else [],
+            "refused_after": [self._clean(n) for n in phone.refused_after] if plan.is_web and phone else [],
             "opened_other_apps": [self._clean(n) for n in explorer.left_app] if explorer else [],
             "not_reached": explorer.not_reached if explorer else 0}}, stopped
 
@@ -243,6 +272,7 @@ class _Recorder:
                  is_in_app: Callable[[], bool] | None = None) -> str:
         is_web = device.id == WEB_DEVICE
         window_width = self._browser.window_width() if is_web else None
+        is_followed = is_web and self.page.follow()
         tree, picture = self._settled(device)
         if is_in_app and not is_in_app():  # asked after the picture, as an app can take a moment to open another
             raise OutsideApp
@@ -256,18 +286,47 @@ class _Recorder:
         shown = (device.id, keyboard, own)
         look = hashlib.sha256(repr(shown).encode()).hexdigest()
         if look in self._by_look:
+            self._add_page_errors(self._by_look[look], flow.name)
             return self._by_look[look]
         screen_id = f"s{len(self.screens) + 1:03d}"
         image.save(self._options.out / "screens" / f"{screen_id}.png")
         scale = image.width / parsed.width if parsed.width else 1
+        words = (self.page.words(scale) if is_followed else None) or checks.words_on(parsed, image.width)
         self.screens.append({"id": screen_id, "file": f"screens/{screen_id}.png", "test": flow.name, "step": label,
                              "persona": self._persona, "platform": parsed.platform, "width": image.width, "height": image.height,
                              "density": (self._density(device) or 1) * scale,  # pixels of the picture per dp
-                             "texts": [{**t, "text": self._clean(t["text"])} for t in checks.words_on(parsed, image.width)]})
+                             "texts": [{**t, "text": self._clean(t["text"])} for t in words]})
         for finding in checks.check_screen(parsed, image, self._density(device)):
             self._add(finding, screen_id, flow.name)
+        if is_followed:
+            self.screens[-1]["is_broken"] = self._add_broken(screen_id, flow.name, scale)
+        self._add_page_errors(screen_id, flow.name)
         self._by_look[look] = screen_id
         return screen_id
+
+    def _add_broken(self, screen_id: str, test: str, scale: float) -> bool:
+        """Adds what did not load, and says whether the page itself is an error page."""
+        found = self.page.broken()
+        is_broken = found.get("status", 0) >= FIRST_ERROR_STATUS
+        if is_broken:
+            path = self._clean(found["path"])
+            self._add_once("broken-page", path, f"The server answered {path} with error {found['status']}.", screen_id, test)
+        for picture in found.get("pictures", []):
+            name = picture["name"] or "A picture"
+            self._add(checks.Finding("broken-image", name, f'"{name}" is missing or could not be loaded.',
+                                     screens.Box(*picture["box"]).scaled(scale)), screen_id, test)
+        return is_broken
+
+    def _add_page_errors(self, screen_id: str, test: str) -> None:
+        for error, may_be_ours in self.page.take_errors():
+            message = _short(self._clean(error))
+            detail = f"The browser reported: {message}." + (MAY_BE_OURS if may_be_ours else "")
+            self._add_once("page-error", message, detail, screen_id, test)
+
+    def _add_once(self, kind: str, text: str, detail: str, screen_id: str | None, test: str) -> None:
+        """A fault of the whole page, which is reported on the first screen that shows it."""
+        if (kind, text) not in self._by_issue:
+            self._by_issue[kind, text] = self._append(kind, text, detail, screen_id, None, test)
 
     def _settled(self, device: Device) -> tuple[dict, bytes]:
         """The screen and its picture, once two readings in a row agree."""
@@ -275,7 +334,7 @@ class _Recorder:
         picture = b""
         for _ in range(SETTLE_TRIES):
             time.sleep(SETTLE_PAUSE)
-            picture = self._maestro.screenshot(device.id)
+            picture = (self.page.picture() if device.id == WEB_DEVICE else None) or self._maestro.screenshot(device.id)
             after = self._read(device)
             if after == before:
                 break

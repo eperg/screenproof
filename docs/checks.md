@@ -53,17 +53,31 @@ Known false alarm: an app that opens the keyboard with no field in use.
 
 See [values that must agree](values.md).
 
-## Text ignores the phone's text size (medium, with personas)
+## Text ignores the reader's text size (medium, with personas)
 
 Measures the letters for the persona with the smallest text and again for one whose text is at least 1.25 times larger. Reported when three or more pieces of text on a screen, and at least half of those compared, did not grow.
 
-## Text is not translated (medium, with personas, Android and iPhone simulator)
+A browser gives the size of its letters, so on the web they are not measured in the picture. Text set in `px` does not grow. Text set in `rem` does.
+
+## Text is not translated (medium, with personas, not on a real iPhone)
 
 Reported when a persona with another language sees text of two or more words that the first persona also saw. Names of people, places and products are false alarms.
 
 ## The app closed unexpectedly (high, with explore)
 
 On Android this is read from the phone's own record of crashes. On an iPhone simulator it means the app stopped running.
+
+## The page did not load properly (high, web)
+
+Reported when the server answers with an error, such as 404, or when a button leaves the page empty.
+
+## A picture did not load (medium, web)
+
+Reported for a picture in view that the browser could not load. Background pictures are not checked.
+
+## The page has a script error (medium, web, with explore or personas)
+
+Reported for errors that the page's own scripts did not deal with. The error may come from a step just before the screen shown.
 
 ## Test step failed (high)
 

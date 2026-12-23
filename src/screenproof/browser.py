@@ -69,20 +69,36 @@ class Browser:
 
         Raises StrayPage if a page has appeared that the site under test did not open.
         """
+        page = self.page()
+        try:
+            answer = _ask(page, "Runtime.evaluate", {"expression": "window.innerWidth"}) if page else {}
+            return float(answer["result"]["value"]) or None
+        except (OSError, websocket.WebSocketException, KeyError, ValueError, TypeError):
+            return None
+
+    def page(self) -> str | None:
+        """Where the page Maestro is using can be asked, or None. Raises StrayPage as above."""
         address = self._find()
         if address is None:
             return None
         port, path = address
         try:
-            answer = _ask(f"ws://127.0.0.1:{port}{path}", "Target.getTargets", {})
-            self._note([t for t in answer["targetInfos"] if t["type"] == "page"])
-            if not self._pages:
-                return None
-            page = f"ws://127.0.0.1:{port}/devtools/page/{self._pages[-1]}"
-            answer = _ask(page, "Runtime.evaluate", {"expression": "window.innerWidth"})
-            return float(answer["result"]["value"]) or None
+            self._note(self._open_pages(port, path))
         except (OSError, websocket.WebSocketException, KeyError, ValueError, TypeError):
             return None
+        return f"ws://127.0.0.1:{port}/devtools/page/{self._pages[-1]}" if self._pages else None
+
+    def address(self) -> str:
+        """Where the browser itself can be asked."""
+        found = self._find()
+        if found is None:
+            raise OSError("The browser has closed.")
+        return f"ws://127.0.0.1:{found[0]}{found[1]}"
+
+    @staticmethod
+    def _open_pages(port: str, path: str) -> list[dict]:
+        answer = _ask(f"ws://127.0.0.1:{port}{path}", "Target.getTargets", {})
+        return [t for t in answer["targetInfos"] if t["type"] == "page"]
 
     def _note(self, targets: list[dict]) -> None:
         new = [t for t in targets if t["targetId"] not in self._pages]

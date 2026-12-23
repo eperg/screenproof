@@ -114,11 +114,17 @@ Exit codes: `0` passed, `1` a test failed, `2` ScreenProof could not run or had 
 screenproof explore com.example.shop --test-system --app-name "My Shop"
 ```
 
-This opens every screen it can reach in an Android app or on an iPhone simulator, with no flow and no AI model. It leaves alone buttons that look risky, such as pay, delete or send, and lists them in the report. **It taps real buttons, so use it only with a test system.** [More about exploring](docs/explore.md).
+For a website, give its address instead:
+
+```bash
+screenproof explore http://localhost:3000 --test-system --app-name "My Shop"
+```
+
+This opens every screen it can reach in an Android app, on an iPhone simulator or on a website, with no flow and no AI model. It leaves alone buttons that look risky, such as pay, delete or send, and lists them in the report. **It taps real buttons, so use it only with a test system.** [More about exploring](docs/explore.md).
 
 ## Personas
 
-A persona runs your flows on a phone set up the way a particular person uses it. **No AI model is involved**, so it costs nothing beyond the time to run the flows again.
+A persona runs your flows on a phone or in a browser set up the way a particular person uses it. **No AI model is involved**, so it costs nothing beyond the time to run the flows again.
 
 ```bash
 screenproof test .maestro --app-name "My App" --persona all
@@ -143,8 +149,8 @@ The reports say who met each fault, for example *"Seen as Joan. Not seen as Alex
   about: Uses an older phone with larger text.
   text_size: 1.5        # 0.8 to 2.0
   theme: dark           # light or dark
-  screen: [360, 740]    # width and height in dp, Android only
-  language: pt-BR       # Android 13 or later, or an iPhone simulator
+  screen: [360, 740]    # width and height in dp, Android and web
+  language: pt-BR       # Android 13 or later, an iPhone simulator, or web
 ```
 
 Good to know:
@@ -154,7 +160,8 @@ Good to know:
 - A persona changes settings only. It does not explore, and it cannot notice a wrong price or confusing wording.
 - A flow can fail on a small screen or with large text because the next button is further down. Use `scrollUntilVisible` in flows that you run as personas.
 - Settings are put back when the run ends, fails or is stopped with Ctrl+C. They cannot be put back if the phone is disconnected or the program is killed outright. Use an emulator or simulator, not your own phone.
-- A simulator's screen cannot be resized, so `screen` is skipped on iOS and the report says so. Physical iPhones and web flows are not supported.
+- A simulator's screen cannot be resized, so `screen` is skipped on iOS and the report says so. Physical iPhones are not supported.
+- On the web, a persona sets the page's size, the browser's text size, light or dark mode and the language asked for. Chrome drops all of it when the run ends.
 
 ## What it checks
 
@@ -167,10 +174,13 @@ Good to know:
 | Items overlapping | Yes | Yes | Yes |
 | Text too pale to read | Yes | Yes | Yes |
 | [Values that must agree](docs/values.md) | Yes | Yes | Yes |
-| Text that ignores the phone's text size (with personas) | Yes | Yes | No |
+| Text that ignores the reader's text size (with personas) | Yes | Yes | Yes |
 | Keyboard covering the field in use | Yes | Simulator | No |
-| Text left untranslated (with personas) | Yes | Simulator | No |
+| Text left untranslated (with personas) | Yes | Simulator | Yes |
 | App closing unexpectedly (with `explore`) | Yes | Simulator | No |
+| Page that does not load, or is left empty | No | No | Yes |
+| Pictures that do not load | No | No | Yes |
+| Script errors on the page | No | No | Yes |
 | Buttons under 48 x 48 dp | Yes | No | No |
 | Buttons with no name for screen readers | Yes | No | No |
 

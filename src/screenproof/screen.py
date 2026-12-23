@@ -65,6 +65,11 @@ class Element:
     focused: bool = False
     rid: str = ""  # the name the developer gave it
     state: tuple[bool, bool] = (False, False)  # ticked, selected
+    # Known only when a website is explored:
+    point: tuple[int, int] | None = None  # where a press reaches it, or None if something covers it
+    is_risky: bool = False  # sends a form, starts a download, or has an address such as /logout
+    leads_away: bool = False  # to another site, an email or a phone call
+    link: str = ""  # the page it opens
 
     @property
     def is_field(self) -> bool:
@@ -80,6 +85,8 @@ class Screen:
     ios_scroll_areas: frozenset[int] = frozenset()
     keyboard_top: float | None = None
     has_covered_field: bool = False  # most of a field lies behind the keyboard
+    address: str = ""  # of the page, when a website is explored
+    language: str = ""  # that the page says it is in, likewise
 
     @property
     def bottom(self) -> float:

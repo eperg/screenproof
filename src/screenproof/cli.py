@@ -12,9 +12,11 @@ import sys
 import traceback
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import __version__, changes, compare, explore, personas, report, screenmap, written
 from .android import find_adb
+from .channel import is_address, is_local
 from .flows import FlowError, find_flows, load_flow
 from .maestro import Maestro, MaestroError
 from .review import ReviewError, apply_review, load_results
@@ -52,12 +54,18 @@ def _parser() -> argparse.ArgumentParser:
     _add_run_options(test)
     test.set_defaults(action=_test)
 
-    robot = commands.add_parser("explore", help="open every screen of an Android app without a flow, and write a report")
-    robot.add_argument("app", help="the app's id, such as com.example.shop")
+    robot = commands.add_parser("explore", help="open every screen of an app or website without a flow, and write a report")
+    robot.add_argument("app", help="the app's id, such as com.example.shop, or the address of a website")
     robot.add_argument("--test-system", action="store_true",
                        help="confirm that the app uses a test system and made-up accounts. Needed, as real buttons are tapped")
     robot.add_argument("--start", type=Path, metavar="FLOW", help="a flow to run first, for example to sign in")
     robot.add_argument("--avoid", action="append", default=[], metavar="WORD", help="another word on buttons to leave alone")
+    robot.add_argument("--test-site", metavar="HOST",
+                       help="for a site that is not on this computer: its name, to confirm it is a test site")
+    robot.add_argument("--allow-sending", action="store_true",
+                       help="let a website's own scripts send data to it. Some sites show nothing without this")
+    robot.add_argument("--allow-path", action="append", default=[], metavar="PATH",
+                       help="an address on the website that is safe although it looks risky, such as /cancel-policy")
     robot.add_argument("--avoid-covers", action="append", default=[], metavar="CODE",
                        help="confirm that your --avoid words are enough for this language, such as ja")
     robot.add_argument("--allow", action="append", default=[], metavar="NAME",
@@ -132,13 +140,27 @@ def _explore(arguments: argparse.Namespace) -> int:
     if not arguments.test_system:
         raise explore.ExploreError("The explorer taps real buttons. If the app uses a test system and made-up accounts, "
                                    "add --test-system. Never explore an app that uses live data.")
-    if not re.fullmatch(r"[A-Za-z][\w-]*(\.[\w-]+)+", arguments.app):
-        raise explore.ExploreError(f"{arguments.app} is not an app id, such as com.example.shop.")
+    is_web = is_address(arguments.app)
+    if is_web:
+        _check_site(arguments.app, arguments.test_site)
+    elif not re.fullmatch(r"[A-Za-z][\w-]*(\.[\w-]+)+", arguments.app):
+        raise explore.ExploreError(f"{arguments.app} is not an app id, such as com.example.shop, or a web address.")
     first = [load_flow(arguments.start)] if arguments.start else []
     plan = explore.Exploration(arguments.app, arguments.max_screens, arguments.minutes,
                                avoid=tuple(arguments.avoid), covers=tuple(arguments.avoid_covers),
-                               allow=tuple(arguments.allow))
+                               allow=tuple(arguments.allow), is_web=is_web,
+                               lets_send=arguments.allow_sending, safe_paths=tuple(arguments.allow_path))
     return _run(arguments, [*first, plan], arguments.platform)
+
+
+def _check_site(address: str, named: str | None) -> None:
+    """Only a site on this computer, or one that was named as a test site, may be explored."""
+    parts = urlsplit(address)
+    if not parts.hostname or parts.username is not None or "\\" in address:
+        raise explore.ExploreError("Give the address of the site, such as http://localhost:3000, with no name or password in it.")
+    if not is_local(address) and (named or "").casefold() != parts.hostname.casefold():
+        raise explore.ExploreError(f"{parts.hostname} is not on this computer. If it is a test site with made-up data, "
+                                   f"add --test-site {parts.hostname}. Never explore a live site.")
 
 
 def _run(arguments: argparse.Namespace, flows: list, platform: str | None) -> int:
@@ -148,8 +170,6 @@ def _run(arguments: argparse.Namespace, flows: list, platform: str | None) -> in
     for plan in flows:
         if isinstance(plan, explore.Exploration):
             plan.check_languages([p.language for p in people])
-    if people and all(f.is_web for f in flows):
-        raise personas.PersonaError("Personas change phone settings, so they do not work with web flows.")
     out = _results_folder(arguments.out)
     signal.signal(signal.SIGTERM, _interrupt)  # so that a persona's settings are put back
     with Maestro(out / "maestro.log") as maestro:

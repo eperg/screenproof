@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -123,30 +124,48 @@ def text_that_stays_small(folder: Path, screens: list[dict], personas: list[dict
     if not personas:
         return []
     base = min(personas, key=lambda p: p["text_size"])
-    small = {(s["test"], t["text"]): (s, t) for s in reversed(screens) if s["persona"] == base["id"] for t in s["texts"]}
+    small = {key: (s, t) for s in reversed(screens) if s["persona"] == base["id"] for key, t in _numbered(s)}
     found = []
     for person in personas:
         if person["text_size"] < base["text_size"] * LARGER or person["language"] != base["language"]:
             continue
         reported: set[str] = set()
         for screen in (s for s in screens if s["persona"] == person["id"]):
-            pairs = [(small[key], t) for t in screen["texts"] if (key := (screen["test"], t["text"])) in small]
+            pairs = [(small[key], t) for key, t in _numbered(screen) if key in small]
             seen = _stays_small(folder, screen, pairs, reported)
             if seen:
                 found.append(seen)
     return found
 
 
+def _numbered(screen: dict) -> list[tuple[tuple, dict]]:
+    """Each text with a key. In a browser it tells apart the same words in two places, such as a menu and a heading."""
+    if not all("size" in t for t in screen["texts"]):
+        return [((screen["test"], t["text"]), t) for t in screen["texts"]]
+    total = Counter(t["text"] for t in screen["texts"])
+    seen: dict[str, int] = {}
+    found = []
+    for item in screen["texts"]:
+        seen[item["text"]] = seen.get(item["text"], 0) + 1
+        found.append(((screen["test"], item["text"], seen[item["text"]], total[item["text"]]), item))
+    return found
+
+
 def _stays_small(folder: Path, screen: dict, pairs: list, reported: set[str]) -> Seen | None:
     fixed, compared = [], 0
+    is_exact = all("size" in t for pair in pairs for t in (pair[0][1], pair[1]))  # a browser gives the size of its letters
     for (other_screen, other), item in pairs:
+        if is_exact:
+            compared += 1
+            fixed += [item] if item["size"] / other["size"] < GROWTH else []
+            continue
         before, after = _letter_height(folder, other_screen, other["box"]), _letter_height(folder, screen, item["box"])
         if before and after:
             compared += 1
             if after / before < GROWTH and not _ios_box_grew(other_screen, other["box"], screen, item["box"]):
                 fixed.append(item)
     new = [t for t in fixed if t["text"] not in reported]
-    if len(new) < MIN_FIXED or len(fixed) < compared * MOSTLY:
+    if len(new) < MIN_FIXED or (len(fixed) < compared * MOSTLY and not is_exact):
         return None
     reported.update(t["text"] for t in fixed)
     names = ", ".join(f'"{t["text"]}"' for t in new[:MIN_FIXED])
@@ -183,7 +202,7 @@ def text_not_translated(screens: list[dict], personas: list[dict], app_name: str
             continue
         places: dict[str, tuple[dict, list[int]]] = {}
         every: set[str] = set()
-        for screen in (s for s in screens if s["persona"] == person["id"]):
+        for screen in (s for s in screens if s["persona"] == person["id"] and not s.get("is_broken")):
             for item in screen["texts"]:
                 if len(WORD.findall(item["text"])) >= 2:
                     every.add(item["text"])
@@ -195,6 +214,6 @@ def text_not_translated(screens: list[dict], personas: list[dict], app_name: str
             detail = f"The app does not seem to be translated into this language ({person['language']})."
             found.append(Seen("untranslated", "", detail, screen, whole))
         else:
-            found += [Seen("untranslated", text, f'"{text}" is not translated for a phone set to "{person["language"]}".', *place)
-                      for text, place in places.items()]
+            end = f'is not translated for someone who chose "{person["language"]}".'
+            found += [Seen("untranslated", text, f'"{text}" {end}', *place) for text, place in places.items()]
     return found
