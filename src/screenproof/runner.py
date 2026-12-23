@@ -29,7 +29,7 @@ from .personas import Persona, PersonaError, applied, keep_language
 from .web import Page, Website
 
 FIRST_ERROR_STATUS = 400
-MAY_BE_OURS = " ScreenProof had just stopped a request from this page, which may be the cause."
+MAY_BE_OURS = " ScreenProof had stopped a request or left out analytics on this page, which may be the cause."
 SETTLE_TRIES = 12
 SETTLE_PAUSE = 0.4
 MIN_SECRET_LENGTH = 3
@@ -222,7 +222,7 @@ class _Recorder:
         explorer, phone = None, None
         try:
             if plan.is_web:
-                fence = Fence(plan.app, plan.lets_send, plan.safe_paths)
+                fence = Fence(plan.app, plan.lets_send, plan.safe_paths, plan.looks_only)
                 self.page.prepare(self._person, fence)
                 phone = Website(self.page, fence)
                 phone.restart()
@@ -248,6 +248,8 @@ class _Recorder:
         return {**test, "is_web": plan.is_web, "steps_total": len(steps), "explored": {
             "why_it_ended": why if not stopped else failure,
             "taps": explorer.taps if explorer else 0,
+            "looks_only": plan.looks_only,
+            "not_pressed": len(explorer.not_pressed) if explorer else 0,
             "left_alone": [self._clean(n) for n in explorer.left_alone] if explorer else [],
             "unnamed": len(explorer.unnamed) if explorer else 0,
             "covered": len(explorer.covered) if explorer else 0,
@@ -295,9 +297,11 @@ class _Recorder:
         self.screens.append({"id": screen_id, "file": f"screens/{screen_id}.png", "test": flow.name, "step": label,
                              "persona": self._persona, "platform": parsed.platform, "width": image.width, "height": image.height,
                              "density": (self._density(device) or 1) * scale,  # pixels of the picture per dp
-                             "texts": [{**t, "text": self._clean(t["text"])} for t in words]})
+                             "texts": [{**{k: v for k, v in t.items() if k != "lines"}, "text": self._clean(t["text"])}
+                                       for t in words]})
         for finding in checks.check_screen(parsed, image, self._density(device)):
-            self._add(finding, screen_id, flow.name)
+            if not checks.is_running_text(finding, words):
+                self._add(finding, screen_id, flow.name)
         if is_followed:
             self.screens[-1]["is_broken"] = self._add_broken(screen_id, flow.name, scale)
         self._add_page_errors(screen_id, flow.name)

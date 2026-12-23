@@ -2,23 +2,29 @@
 
 import functools
 import http.server
+import json
 import os
 import shutil
 import subprocess
 import threading
 import time
+from html import escape
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
 from screenproof import cli, web
 from screenproof.browser import Browser
 from screenproof.channel import Channel, Fence, is_local, is_risky_place, origin, without_queries
+from screenproof.checks import Finding, is_running_text
 from screenproof.compare import Value
-from screenproof.explore import Exploration
+from screenproof.explore import Action, Exploration
 from screenproof.maestro import MaestroError, StepOutcome
 from screenproof.personas import choose
+from screenproof.report import explored_lines
 from screenproof.runner import Options, run
+from screenproof.screen import Box
 from screenproof.web import Page, Website
 
 from .conftest import node, tree
@@ -118,6 +124,15 @@ PAGES = {
         "<p style='margin-top:1100px'><button onclick=\"fetch('/pressed-3')\">Item 3</button></p>"
         + "".join(f"<p>Line {n} of the list</p>" for n in range(12)) + "</body></html>",
     **{f"/pressed-{n}": "" for n in (1, 2, 3)},
+    "/live.html": "<html lang=en><body><h1>A live shop</h1><script>onclick = () => fetch('/PRESSED'); fetch(COUNTER).catch(() => 0);"
+                  "new WebSocket('ws://' + location.host + '/SOCKET');</script>"
+                  "<button>Show more</button><button onclick=\"fetch('/PRESSED')\">Open menu</button>"
+                  "<a href=/about.html onclick=\"fetch('/PRESSED')\">About us</a> <a href='/list.html?page=2'>Next page</a>"
+                  "<a href='/live.html?add-to-cart=12'>Green tea</a> <a href='/add-to-basket/7'>Black tea</a>"
+                  "<a href='/list.html?id=9&do=x'>Oolong</a> <a href=/account/delete>Account</a>"
+                  "<p style='margin-top:1400px'><a href=/far.html>Opening hours</a></p></body></html>",
+    **{path: f"<html lang=en><body><h1>{path[1:5]} page</h1><p>Some words here</p></body></html>"
+       for path in ("/about.html", "/list.html", "/far.html")},
     "/links.html": "<html lang=en><body><a href=/swedish.html>Swedish</a></body></html>",
     "/sw.js": "addEventListener('activate', e => e.waitUntil(clients.claim()));"
               "addEventListener('fetch', e => e.respondWith(fetch(e.request)));",
@@ -405,6 +420,125 @@ def test_a_button_still_in_view_after_scrolling_is_pressed_once(chrome, site, tm
     assert sorted(a for a in site[1] if "/pressed-" in a) == ["GET /pressed-1", "GET /pressed-2", "GET /pressed-3"]
 
 
+def test_a_live_site_is_only_looked_at(chrome, site, other, tmp_path, monkeypatch):
+    monkeypatch.setattr("screenproof.channel.COUNTERS", ("counter.localhost",))
+    counter = other[0].replace("127.0.0.1", "counter.localhost") + "/COUNTED"
+    monkeypatch.setitem(PAGES, "/live.html", PAGES["/live.html"].replace("COUNTER)", f"'{counter}')"))
+    folder = tmp_path / "out"
+    folder.mkdir()
+    results = run(FakeMaestro(), [Exploration(f"{site[0]}/live.html", is_web=True, looks_only=True)], None,
+                  Options(folder, {}, "Shop"), lambda _t: None)
+    explored = results["tests"][0]["explored"]
+    asked = {a for a in site[1] if "favicon" not in a}
+    assert asked == {"GET /live.html", "GET /about.html", "GET /list.html?page=2", "GET /far.html"}, results["stopped"]
+    assert not other[1]
+    assert sorted(explored["left_alone"]) == ["Account", "Black tea", "Green tea", "Oolong"]
+    assert explored["not_pressed"] == 2 and explored["refused"] == []
+    assert explored["why_it_ended"] == "Every link it could safely open was opened."
+    assert "without pressing anything" in explored_lines(results["tests"][0])[0]
+
+
+def test_a_press_is_refused_on_a_live_site_even_if_it_is_asked_for(chrome, site):
+    fence = Fence(f"{site[0]}/contact.html", looks_only=True)
+    page = Page(FakeMaestro(), Browser(os.getpid()))
+    page.prepare(None, fence)
+    with pytest.raises(MaestroError, match="Nothing may be pressed"):
+        Website(page, fence).act(Action("Tap", ("tap",), "tap", (10, 10)))
+    page.release()
+
+
+@pytest.fixture
+def live_page(chrome, site, monkeypatch):
+    monkeypatch.setattr("screenproof.channel.COUNTERS", ("counter.localhost",))
+    monkeypatch.setitem(PAGES, "/socket.js", "try { new WebSocket('ws://' + location.host + '/SOCKET') } catch {}; fetch('/worker-ran')")
+    fence = Fence(f"{site[0]}/contact.html", looks_only=True)
+    page = Page(FakeMaestro(), Browser(os.getpid()))
+    page.prepare(None, fence)
+    Website(page, fence).restart()
+    yield page
+    page.release()
+
+
+def test_no_live_line_is_opened_on_a_live_site(live_page, site):
+    live_page.channel.read("new WebSocket('ws://' + location.host + '/SOCKET'); new Worker('/socket.js');"
+                           "new Worker(URL.createObjectURL(new Blob([`new Worker('${location.origin}/socket.js')`])));"
+                           "navigator.serviceWorker.register('/socket.js'); 1")
+    time.sleep(0.8)
+    assert "GET /worker-ran" in site[1] and "GET /SOCKET" not in site[1]
+    assert live_page.channel.read("[typeof RTCPeerConnection, typeof WebTransport].join()") == "undefined,undefined"
+
+
+def test_a_page_is_told_that_its_live_line_failed(live_page):
+    live_page.channel.read("window.told = []; const s = new WebSocket('ws://a.test'); s.onerror = () => told.push('error');"
+                           "s.addEventListener('close', () => told.push('close')); 1")
+    time.sleep(0.2)
+    assert live_page.channel.read("told") == ["error", "close"]
+
+
+def test_leaving_out_a_counter_is_not_an_error_on_the_page(live_page, other):
+    counter = other[0].replace("127.0.0.1", "counter.localhost")
+    live_page.channel.read(f"fetch('{counter}/a', {{method: 'POST', credentials: 'include', headers: {{'content-type': 'application/json'}},"
+                           f"body: '1'}}); const s = document.createElement('script'); s.src = '{counter}/b.js';"
+                           "s.onload = () => { missing.track() }; s.onerror = () => { throw new Error('blocked') }; document.head.append(s); 1")
+    time.sleep(0.6)
+    assert live_page.take_errors() == [("ReferenceError: missing is not defined", True)] and not other[1]
+
+
+def test_a_start_address_may_have_anything_after_it(chrome, site):
+    fence = Fence(f"{site[0]}?ref=newsletter", looks_only=True)
+    page = Page(FakeMaestro(), Browser(os.getpid()))
+    page.prepare(None, fence)
+    Website(page, fence).restart()
+    page.release()
+    assert "GET /?ref=newsletter" in site[1]
+
+
+def test_an_address_that_leads_elsewhere_is_explained(chrome, site, other, monkeypatch, tmp_path):
+    monkeypatch.setitem(PAGES, "/moved.html", f"<script>location.replace('{other[0]}/')</script>")
+    folder = tmp_path / "out"
+    folder.mkdir()
+    results = run(FakeMaestro(), [Exploration(f"{site[0]}/moved.html", is_web=True, looks_only=True)], None,
+                  Options(folder, {}, "Shop"), lambda _t: None)
+    assert f"It leads to {other[0]}" in results["stopped"] and not other[1]
+
+
+@pytest.mark.parametrize("url, is_counted", [
+    ("https://www.google-analytics.com/g/collect?v=2", True), ("https://pagead2.googlesyndication.com/x.js", True),
+    ("https://a.test/_vercel/insights/view", True), ("https://notgoogle-analytics.com/", False), ("https://a.test/analytics", False),
+    ("https://a.test/hotjar.com", False),
+])
+def test_visits_to_a_live_site_are_not_counted(url, is_counted):
+    assert Fence("https://a.test/", looks_only=True).counts(url) is is_counted
+    assert not Fence("https://a.test/").counts(url)
+
+
+@pytest.mark.parametrize("name, is_left", [
+    ("Next page", False), ("Book now", False), ("Blog posts", False), ("Order online", False), ("How to cancel a test", False),
+    ("Cancel booking", True), ("Log out", True), ("Konto", False), ("Löschen", True), ("Reviews", True),
+    ("Stop these emails", True), ("Stopping distances", False), ("Empty basket", True), ("Add to basket", True),
+    ("Address and hours", False), ("In den Warenkorb", True),
+])
+def test_links_on_a_live_site_are_judged_by_fewer_words(name, is_left):
+    assert Exploration("x", looks_only=True, avoid=("review",)).leaves_link_alone(name) is is_left
+
+
+@pytest.mark.parametrize("path, is_open", [
+    ("/about", True), ("/list?page=2&sort=price", True), ("/list?id=9", False), ("/sitemap.xml", False), ("/blog/feed/", False),
+    ("/basket/add/12", False), ("/cart/clear", False), ("/cart/change", False), ("/cart", True), ("/email/opt-out/a8", False),
+    ("/posts/5/like", False), ("/order/place", False), ("/place/leeds", True), ("/address", True), ("/?page_id=12", True),
+    ("/?_wpnonce=a", False), ("/?remove_item=a", False),
+    ("/add-to-cart/7", False), ("/subscribe", False), ("/voters", True), ("/account/delete", False),
+])
+def test_which_addresses_are_opened_on_a_live_site(path, is_open):
+    assert Fence("http://a.test/", looks_only=True).may_open(f"http://a.test{path}") is is_open
+
+
+def test_an_address_the_user_allows_is_followed():
+    fence = Fence("http://a.test/", safe_paths=("/cancel-policy",))
+    assert not fence.leaves_alone("/cancel-policy", "http://a.test/cancel-policy")
+    assert fence.leaves_alone("/cancel-order", "http://a.test/cancel-order")
+
+
 def test_nothing_is_pressed_in_a_language_it_does_not_know(chrome, site, tmp_path):
     folder = tmp_path / "out"
     folder.mkdir()
@@ -492,8 +626,80 @@ def test_an_origin_includes_the_port():
 @pytest.mark.parametrize("words, message", [
     (["https://example.com", "--test-system"], "--test-site example.com"), (["http://localhost"], "--test-system"),
     (["https://example.com", "--test-system", "--test-site", "example.org"], "not on this computer"),
+    (["com.example.shop", "--look-only"], "for websites"),
+    (["https://example.com", "--look-only", "--allow-sending"], "does not go with"),
     (["http://localhost@example.com", "--test-system"], "no name or password"), (["http://", "--test-system"], "Give the address"),
 ])
 def test_a_live_site_is_refused(words, message, capsys):
     assert cli.main(["explore", *words]) == 2
     assert message in capsys.readouterr().err
+
+
+RUNNING = """<style>body{margin:20px;font:16px sans-serif}</style><p><b>Perforated pipe</b> collects water in the wet ground.</p>
+<p style="width:230px">By <a href="/a">Urgeq Editorial Team</a> &middot; <time>5 November 2026</time> in full</p>"""
+FAULTY = """<style>body{margin:20px;font:16px sans-serif}</style><p style="position:relative;height:30px">
+<span style="position:absolute;left:0">Seven pounds</span><span style="position:absolute;left:50px">Was nine pounds</span></p>"""
+
+COLLIDING = """<style>body{margin:20px;font:16px sans-serif}</style><div style="display:flex"><p style="width:90px;margin:0;
+white-space:nowrap">Subscription renewal price</p><p style="margin:0">&pound;49 a month</p></div>"""
+REPEATED = FAULTY.replace("Seven pounds", "Add to basket").replace("Was nine pounds", "Total due today") + "<p>Add to basket</p>"
+
+
+@pytest.mark.parametrize("html, finding, is_running", [
+    (RUNNING, Finding("spill", "Perforated pipe", "", Box(18, 18, 230, 40)), True),
+    (RUNNING, Finding("overlap", "Urgeq Editorial Team / 5 November 2026", "", Box(0, 0, 1, 1)), True),
+    (FAULTY, Finding("overlap", "Seven pounds / Was nine pounds", "", Box(0, 0, 1, 1)), False),
+    (FAULTY, Finding("spill", "Was nine pounds", "", Box(68, 18, 230, 40)), False),
+    (COLLIDING, Finding("spill", "Subscription renewal price", "", Box(18, 18, 230, 40)), False),
+    (REPEATED, Finding("overlap", "Add to basket / Total due today", "", Box(0, 0, 1, 1)), False),
+    (FAULTY, Finding("overlap", "Seven pounds / Unknown", "", Box(0, 0, 1, 1)), False),
+])
+def test_a_bold_word_or_a_wrapped_link_is_not_a_fault(page, html, finding, is_running):
+    assert is_running_text(finding, page(html)._page.words(1)) is is_running
+
+
+def _sandboxed(script):
+    """Frames that Chrome starts without holding them, so that their first request may come before the fence."""
+    words = f"<script>{script}</script>"
+    return "<html lang=en><body><h1>Our shop today</h1>" + "".join([
+        f'<iframe sandbox="allow-scripts" srcdoc="{escape(words)}"></iframe>' * 4,
+        f'<iframe sandbox="allow-scripts" src="data:text/html,{quote(words)}"></iframe>' * 2,
+        f"<script>for (let i = 0; i < 3; i++) {{ const f = document.createElement('iframe'); f.sandbox = 'allow-scripts';"
+        f"f.srcdoc = {json.dumps(words).replace('</', '<' + chr(92) + '/')}; document.body.append(f) }}</script>",
+    ]) + "</body></html>"
+
+
+@pytest.mark.parametrize("looks_only", [False, True])
+def test_a_sandboxed_frame_cannot_send_before_the_fence_is_up(chrome, site, other, monkeypatch, looks_only):
+    sends = "".join(f"fetch('{a}/DANGER', {{method: 'POST', mode: 'no-cors'}});" for a in (site[0], other[0]))
+    monkeypatch.setitem(PAGES, "/frames.html", _sandboxed(sends + f"fetch('{site[0]}/frame-ran', {{mode: 'no-cors'}})"))
+    fence = Fence(f"{site[0]}/frames.html", **({"looks_only": True} if looks_only else {}))
+    page = Page(FakeMaestro(), Browser(os.getpid()))
+    page.prepare(None, fence)
+    Website(page, fence).restart()
+    time.sleep(0.8)
+    page.release()
+    assert not [a for a in site[1] + other[1] if "DANGER" in a]
+    assert "GET /frame-ran" in site[1]
+
+
+def test_a_sandboxed_frame_opens_no_live_line_on_a_live_site(chrome, site, monkeypatch):
+    script = (f"fetch('{site[0]}/frame-ran', {{mode: 'no-cors'}});"
+              f"try {{ new WebSocket('{site[0].replace('http', 'ws')}/SOCKET') }} catch {{}}")
+    monkeypatch.setitem(PAGES, "/frames.html", _sandboxed(script))
+    fence = Fence(f"{site[0]}/frames.html", looks_only=True)
+    page = Page(FakeMaestro(), Browser(os.getpid()))
+    page.prepare(None, fence)
+    Website(page, fence).restart()
+    time.sleep(0.8)
+    page.release()
+    assert "GET /frame-ran" in site[1] and "GET /SOCKET" not in site[1]
+
+
+@pytest.mark.parametrize("sender, noted", [("chrome-extension://abc", []), ("http://a.test", ["POST /report"])])
+def test_what_chrome_itself_sends_is_stopped_but_not_blamed_on_the_site(live_page, monkeypatch, sender, noted):
+    told = []
+    monkeypatch.setattr(live_page.windows, "_tell", lambda method, *_a, **_k: told.append(method))
+    live_page.windows._judge({"requestId": "1", "resourceType": "XHR", "request": {
+        "method": "POST", "url": "http://b.test/report", "headers": {"Origin": sender}}}, None)
+    assert told == ["Fetch.failRequest"] and live_page.channel.refused == noted

@@ -1,5 +1,13 @@
 # Changes
 
+## 0.6.0
+
+- `screenproof explore ADDRESS --look-only` checks a live website. It opens links by their address, presses nothing, sends nothing, and leaves out analytics and adverts.
+- Safety fix for exploring websites: a sandboxed frame could send a request before the fence was in place. Requests are now also judged for the whole browser. This affects 0.5.0 and 0.5.1.
+- On the web, a bold word or a wrapped link in a sentence is no longer reported as spilling or overlapping.
+- If an address leads to another site, such as one with www, the message says which.
+- `--allow-path` now also applies to links.
+
 ## 0.5.1
 
 - In the screen map, the larger view of a picture now shows the red marks and lists the faults. Before, only the small picture had them.

@@ -16,7 +16,7 @@ screenproof explore http://localhost:3000 --test-system --app-name "My Shop"
 
 It opens a Chrome window, follows each link once and presses each button once. It stays on the address you gave, including its port.
 
-A site on your own computer needs only `--test-system`. For any other, name it as well, to show that it is a test site: `--test-site staging.example.com`. **Never explore a live site.**
+A site on your own computer needs only `--test-system`. For any other, name it as well, to show that it is a test site: `--test-site staging.example.com`. **Never explore a live site in this way.** For a live site, see [below](#live-websites).
 
 Chrome itself refuses these while a site is explored, whatever the button is called:
 
@@ -30,6 +30,26 @@ It also answers no to any question in a pop-up box, and does not press fields or
 Some sites cannot show anything without sending data, for example those that use GraphQL. `--allow-sending` lets the page's scripts send data to the site itself. Forms, other sites, risky addresses and requests to delete stay refused.
 
 **It cannot stop everything.** A site may change data when an ordinary address is opened, or through a live connection (WebSocket). That is why it must be a test site.
+
+## Live websites
+
+```bash
+screenproof explore https://www.example.com --look-only --app-name "My Site"
+```
+
+`--look-only` is for a site that real people use. It needs no confirmation that the site is a test site, because it only looks:
+
+- It presses nothing. It opens links by their address, so nothing attached to a click can run, and it scrolls each page to the end or for six screens.
+- It sends nothing and does not sign in. Everything that Chrome refuses on a test site is refused here too, along with live connections (WebSocket and WebRTC) and service workers.
+- It leaves out common analytics and adverts, so that these visits are not counted. Your own server's log still shows them.
+- It does not open links whose address may do something, such as `/basket/add/7`, `/email/opt-out/7` or `?add-to-cart=12`. Of what can follow a `?`, it opens only what is for reading, such as `?page=2`.
+- It does not open links whose names start with a word such as delete, cancel, confirm or log out.
+
+**It cannot know what an address does.** If your site changes something when an ordinary-looking address is opened, opening it will do that, as it would for a search engine.
+
+**It cannot stop every video-call connection.** WebRTC is switched off in the page itself, but a sandboxed frame inside it can still open a connection when the page loads.
+
+A cookie notice stays on the screen, because closing it would mean pressing a button. Pages that need to send data before they show anything may look empty. Use it only on a site that is yours or that you may test.
 
 ## What it leaves alone
 
@@ -52,6 +72,7 @@ On a phone, it taps each field once, to see whether the keyboard covers it. It d
 | `--avoid WORD` | Another word on buttons to leave alone. Repeat for more. |
 | `--avoid-covers CODE` | Confirm that your `--avoid` words are enough for a language ScreenProof does not know, such as `ja`. |
 | `--allow NAME` | A button that is safe, by its full name. Repeat for more. |
+| `--look-only` | For a live website: open links and check pages, but press and send nothing. |
 | `--test-site HOST` | Confirm that a website that is not on this computer is a test site. |
 | `--allow-path PATH` | An address on a website that is safe although it looks risky. Repeat for more. |
 | `--allow-sending` | Let a website's own scripts send data to it. |

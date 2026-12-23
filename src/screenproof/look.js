@@ -84,7 +84,9 @@
       const range = document.createRange();
       range.selectNodeContents(n);
       const r = range.getBoundingClientRect(); // of the words themselves, as the box around them may hold other things
-      if (r.width > 1 && r.bottom > 0 && r.top < H && r.right > 0 && r.left < W) texts.push({box: box(r), name: own, size: parseFloat(getComputedStyle(e).fontSize)});
+      if (r.width > 1 && r.bottom > 0 && r.top < H && r.right > 0 && r.left < W) {
+        texts.push({box: box(r), name: own, size: parseFloat(getComputedStyle(e).fontSize), lines: [...range.getClientRects()].map(box)});
+      }
     }
   }
   const middle = t => (t.box[1] + t.box[3]) / 2;

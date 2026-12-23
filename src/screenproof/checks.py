@@ -174,6 +174,33 @@ def _overlap(a: Element, b: Element, least: float, screen: Screen, scale: float)
     return Finding("overlap", " / ".join(names), detail, a.box.union(b.box).scaled(scale))
 
 
+def is_running_text(finding: Finding, texts: list[dict]) -> bool:
+    """Whether a fault is only words in the middle of a sentence, such as a bold one, or a link that wraps to a new line.
+
+    A browser says where each line of text is. Without that, nothing is ruled out."""
+    lines: dict[str, list[Box]] = {}
+    for t in texts:
+        lines[t["text"]] = [*lines.get(t["text"], []), *(Box(*line) for line in t.get("lines", []))]
+    if finding.kind == "spill":  # what is drawn past the box is the text that follows it on the line
+        middle = (finding.box.y1 + finding.box.y2) / 2
+        own = [line for line in lines.get(finding.text, []) if line.y1 < middle < line.y2 and line.intersection(finding.box)]
+        after = [line for text, places in lines.items() if text != finding.text for line in places
+                 if line.y1 < middle < line.y2 and finding.box.x1 < line.x1 < finding.box.x2]
+        # In a sentence the next words start where these end. Where they start sooner, one is drawn over the other.
+        return bool(own and after) and min(a.x1 for a in after) >= max(o.x2 for o in own) - 1
+    if finding.kind == "overlap":
+        one, _, other = finding.text.partition(" / ")
+        if not lines.get(one) or not lines.get(other):
+            return False
+        return not any(_covers(a, b) for a in lines[one] for b in lines[other])
+    return False
+
+
+def _covers(a: Box, b: Box) -> bool:
+    common = a.intersection(b)
+    return common is not None and common.width > 1 and common.height >= MIN_TEXT_OVERLAP * min(a.height, b.height)
+
+
 def _label(e: Element, screen: Screen) -> str:
     if e.name:
         return e.name
