@@ -1,5 +1,10 @@
 # Changes
 
+## 0.2.1 (23 December 2026)
+
+- iOS: items scrolled behind a header or tab bar are no longer reported as overlapping.
+- iOS: sideways-scrolling lists, groups and messages over the page no longer cause false alarms.
+
 ## 0.2.0 (23 December 2026)
 
 - Personas: `--persona` runs every flow again on a phone set up for a different person, with larger text, dark mode or a smaller screen. No AI model is used, and the phone's settings are put back afterwards.
