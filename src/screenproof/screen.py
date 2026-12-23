@@ -47,6 +47,14 @@ class Element:
     clickable: bool
     scrollable: bool
     is_leaf: bool
+    enabled: bool = True
+    focused: bool = False
+    rid: str = ""  # the name the developer gave it
+    state: tuple[bool, bool] = (False, False)  # ticked, selected
+
+    @property
+    def is_field(self) -> bool:
+        return self.kind.endswith("EditText")
 
 
 @dataclass(frozen=True)
@@ -56,17 +64,24 @@ class Screen:
     height: float
     elements: tuple[Element, ...]
     ios_scroll_areas: frozenset[int] = frozenset()
+    keyboard_top: float | None = None
+
+    @property
+    def bottom(self) -> float:
+        """The lowest point in view, which is the top of the keyboard when it is open."""
+        return self.height if self.keyboard_top is None else min(self.height, self.keyboard_top)
 
 
-def parse(tree: dict, is_web: bool, image_size: tuple[int, int], window_width: float | None = None) -> Screen:
+def parse(tree: dict, is_web: bool, image_size: tuple[int, int], window_width: float | None = None,
+          keyboard_top: float | None = None) -> Screen:
     platform = "web" if is_web else tree.get("ui_schema", {}).get("platform", "android")
     elements: list[Element] = []
     for root in tree.get("elements", []):
-        _walk(root, (), elements)
+        _walk(root, (), elements, keyboard_top)
     width = (window_width or _web_width(elements)) if is_web else _phone_width(elements)
     height = width * image_size[1] / image_size[0]
     areas = _ios_scroll_areas(elements) if platform == "ios" else frozenset()
-    return Screen(platform, width, height, tuple(elements), areas)
+    return Screen(platform, width, height, tuple(elements), areas, keyboard_top)
 
 
 def _ios_scroll_areas(elements: list[Element]) -> frozenset[int]:
@@ -87,12 +102,17 @@ def _web_width(elements: list[Element]) -> float:
     return elements[0].box.x1 + elements[0].box.x2 if elements else 0
 
 
-def _walk(node: dict, ancestors: tuple[int, ...], out: list[Element]) -> None:
+def _walk(node: dict, ancestors: tuple[int, ...], out: list[Element], keyboard_top: float | None = None,
+          is_enabled: bool = True) -> None:
     if str(node.get("rid", "")).startswith(SYSTEM_ID):
         return
     match = BOUNDS.match(str(node.get("b", "")))
     children = node.get("c", [])
     path = ancestors
+    if match and keyboard_top is not None and float(match[2]) >= keyboard_top:
+        return  # the keyboard itself, or something wholly behind it
+    # The outermost element is a wrapper that is always reported as disabled.
+    enabled = is_enabled and (bool(node.get("enabled", True)) or not match)
     if match:
         box = Box(*(float(v) for v in match.groups()))
         text = str(node.get("txt") or "").strip()
@@ -101,7 +121,9 @@ def _walk(node: dict, ancestors: tuple[int, ...], out: list[Element]) -> None:
             index=len(out), ancestors=ancestors, box=box, text=text, name=name or text or str(node.get("hint") or ""),
             kind=str(node.get("cls", "")), clickable=bool(node.get("clickable")),
             scrollable=bool(node.get("scroll")), is_leaf=not children,
+            enabled=enabled, focused=bool(node.get("focused")), rid=str(node.get("rid", "")).split("/")[-1],
+            state=(bool(node.get("checked")), bool(node.get("selected"))),
         ))
         path = (*ancestors, len(out) - 1)
     for child in children:
-        _walk(child, path, out)
+        _walk(child, path, out, keyboard_top, enabled)

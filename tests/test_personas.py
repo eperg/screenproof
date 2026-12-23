@@ -14,7 +14,8 @@ from .conftest import FakeMaestro, node, tree
 
 PHONE = Device("emulator-1", "Pixel", "android")
 SIMULATOR = Device("sim-1", "iPhone", "ios")
-ALEX, MARGARET, SAM, _ = BUILT_IN
+ALEX, MARGARET, SAM, JOAN, LAYLA, GRETA = BUILT_IN
+EVERYDAY = [ALEX, MARGARET, SAM, JOAN]
 
 
 class FakePhone:
@@ -132,10 +133,10 @@ def test_choosing_personas(tmp_path):
     file.write_text("- id: omar\n  text_size: 1.5\n  screen: [400, 800]\n- id: alex\n  theme: dark\n")
     assert choose([]) == []
     assert [p.id for p in choose(["sam", "alex", "sam"])] == ["sam", "alex"]
-    assert choose(["all"]) == list(BUILT_IN)
+    assert choose(["all"]) == EVERYDAY, "personas with another language are asked for by name"
     assert choose([], file) == [Persona("omar", "Omar", "", 1.5, "light", (400, 800)), Persona("alex", "Alex", "", 1.0, "dark")]
     assert choose(["alex"], file)[0].theme == "dark", "your own persona replaces a built-in one"
-    assert len(choose(["all"], file)) == len(BUILT_IN) + 1
+    assert len(choose(["all"], file)) == len(EVERYDAY) + 1
     with pytest.raises(PersonaError, match="nobody"):
         choose(["nobody"])
 
@@ -265,3 +266,42 @@ def test_the_command_lists_personas_and_refuses_them_for_web_only(tmp_path, caps
 def test_a_request_to_end_the_program_counts_as_stopping():
     with pytest.raises(KeyboardInterrupt):
         cli._interrupt()
+
+
+class FakeLanguages:
+    """The language settings of the apps on a phone, as adb gives them."""
+
+    def __init__(self, monkeypatch, phone, now, answer="Locales for {} for user 0 are [{}]\n"):
+        self.now, self.answer = now, answer
+        monkeypatch.setattr(personas, "ask", lambda _id, *words: self.answer.format(words[-1], self.now) if self.answer else None)
+        monkeypatch.setattr(personas, "_run", lambda command: self._set(command) if "locale" in command else phone(command))
+
+    def _set(self, command):
+        self.now = command[-1] if "--locales" in command else ""
+        return ""
+
+
+@pytest.mark.parametrize("before", ["", "en-GB"])
+def test_the_language_is_set_for_the_app_kept_and_put_back(monkeypatch, phone, before):
+    languages = FakeLanguages(monkeypatch, phone, before)
+    with applied(PHONE, LAYLA, ["demo"]) as notes:
+        assert (languages.now, notes) == ("ar", [])
+        languages.now = ""  # as after clearState
+        assert personas.keep_language(PHONE, LAYLA, ["demo"]) and languages.now == "ar"
+        assert not personas.keep_language(PHONE, LAYLA, ["demo"]), "set only when it was lost"
+    assert languages.now == before
+
+
+def test_a_language_that_cannot_be_set_is_noted(monkeypatch, phone):
+    FakeLanguages(monkeypatch, phone, "", answer=None)
+    for device, apps, words in ((PHONE, ["demo"], "older than Android 13"), (PHONE, [], "app's id"), (SIMULATOR, ["demo"], "Android 13")):
+        with applied(device, GRETA, apps) as notes:
+            assert words in notes[0]
+
+
+@pytest.mark.parametrize("text", ["- id: a\n  language: Arabic!", "- id: a\n  language: 5"])
+def test_a_wrong_language_is_refused(tmp_path, text):
+    file = tmp_path / "people.yaml"
+    file.write_text(text)
+    with pytest.raises(PersonaError, match="language"):
+        choose([], file)

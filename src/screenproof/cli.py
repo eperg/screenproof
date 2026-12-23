@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+import re
 import shutil
 import signal
 import subprocess
@@ -11,12 +13,15 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from . import __version__, personas, report, screenmap, written
+from . import __version__, changes, compare, explore, personas, report, screenmap, written
+from .android import find_adb
 from .flows import FlowError, find_flows, load_flow
 from .maestro import Maestro, MaestroError
 from .review import ReviewError, apply_review, load_results
 from .runner import Options, choose_device, run
 
+KNOWN_ERRORS = (FlowError, MaestroError, ReviewError, OSError, compare.ValuesError, explore.ExploreError,
+                personas.PersonaError)
 EXIT_OK, EXIT_FAILED, EXIT_SETUP = 0, 1, 2
 REPORT_NAME, WRITTEN_NAME, MAP_NAME = "report.pdf", "report.md", "map.html"
 
@@ -25,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
     try:
         return arguments.action(arguments)
-    except (FlowError, MaestroError, personas.PersonaError, ReviewError, OSError) as error:
+    except KNOWN_ERRORS as error:
         print(f"screenproof: {error}", file=sys.stderr)
         return EXIT_SETUP
     except Exception:  # an unexpected fault must not look like a failed test
@@ -44,16 +49,23 @@ def _parser() -> argparse.ArgumentParser:
 
     test = commands.add_parser("test", help="run flows and write a report")
     test.add_argument("flows", nargs="+", type=Path, help="flow files or folders")
-    test.add_argument("-e", "--env", action="append", default=[], metavar="NAME=VALUE", help="a variable for the flows")
-    test.add_argument("--device", help="device id, when more than one is switched on")
-    test.add_argument("--platform", choices=("android", "ios"), help="use the device of this kind")
-    test.add_argument("--app-name", default="App", help="the name on the report")
-    test.add_argument("--out", type=Path, help="results folder (default: screenproof-results/<date and time>)")
-    test.add_argument("--persona", action="append", default=[], metavar="ID",
-                      help="run the flows as this persona. Repeat for more, or use 'all'. See 'screenproof personas'")
-    test.add_argument("--personas-file", type=Path, metavar="FILE", help="YAML file with your own personas")
-    test.add_argument("--fail-on-faults", action="store_true", help="also exit with 1 when a high or medium fault is found")
+    _add_run_options(test)
     test.set_defaults(action=_test)
+
+    robot = commands.add_parser("explore", help="open every screen of an Android app without a flow, and write a report")
+    robot.add_argument("app", help="the app's id, such as com.example.shop")
+    robot.add_argument("--test-system", action="store_true",
+                       help="confirm that the app uses a test system and made-up accounts. Needed, as real buttons are tapped")
+    robot.add_argument("--start", type=Path, metavar="FLOW", help="a flow to run first, for example to sign in")
+    robot.add_argument("--avoid", action="append", default=[], metavar="WORD", help="another word on buttons to leave alone")
+    robot.add_argument("--avoid-covers", action="append", default=[], metavar="CODE",
+                       help="confirm that your --avoid words are enough for this language, such as ja")
+    robot.add_argument("--allow", action="append", default=[], metavar="NAME",
+                       help="the full name of a button that is safe to tap, such as 'My bookings'")
+    robot.add_argument("--max-screens", type=_positive, default=40, help="stop after this many screens (default: 40)")
+    robot.add_argument("--minutes", type=_positive, default=10, help="stop after this many minutes (default: 10)")
+    _add_run_options(robot)
+    robot.set_defaults(action=_explore)
 
     again = commands.add_parser("report", help="build the reports again, with a review if you have one")
     again.add_argument("results", type=Path, help="results folder")
@@ -64,9 +76,34 @@ def _parser() -> argparse.ArgumentParser:
     people.add_argument("--personas-file", type=Path, metavar="FILE", help="YAML file with your own personas")
     people.set_defaults(action=_personas)
 
+    changed = commands.add_parser("changed", help="list the screens that changed since the last reviewed run")
+    changed.add_argument("results", type=Path, help="results folder")
+    changed.add_argument("--since", type=Path, help="an earlier results folder with a review (default: the newest one)")
+    changed.set_defaults(action=_changed)
+
     doctor = commands.add_parser("doctor", help="check that everything needed is installed")
     doctor.set_defaults(action=_doctor)
     return parser
+
+
+def _add_run_options(test: argparse.ArgumentParser) -> None:
+    test.add_argument("-e", "--env", action="append", default=[], metavar="NAME=VALUE", help="a variable for the flows")
+    test.add_argument("--device", help="device id, when more than one is switched on")
+    test.add_argument("--platform", choices=("android", "ios"), help="use the device of this kind")
+    test.add_argument("--app-name", default="App", help="the name on the report")
+    test.add_argument("--out", type=Path, help="results folder (default: screenproof-results/<date and time>)")
+    test.add_argument("--persona", action="append", default=[], metavar="ID",
+                      help="run the flows as this persona. Repeat for more, or use 'all'. See 'screenproof personas'")
+    test.add_argument("--personas-file", type=Path, metavar="FILE", help="YAML file with your own personas")
+    test.add_argument("--fail-on-faults", action="store_true", help="also exit with 1 when a high or medium fault is found")
+    test.add_argument("--values", type=Path, metavar="FILE", help="YAML file of values that must agree between screens")
+
+
+def _positive(text: str) -> float:
+    value = float(text)
+    if not 0 < value < 1000:
+        raise argparse.ArgumentTypeError("must be more than 0 and less than 1000")
+    return value
 
 
 def _environment(pairs: list[str]) -> dict[str, str]:
@@ -88,17 +125,39 @@ def _results_folder(wanted: Path | None) -> Path:
 
 
 def _test(arguments: argparse.Namespace) -> int:
-    flows = [load_flow(p) for p in find_flows(arguments.flows)]
+    return _run(arguments, [load_flow(p) for p in find_flows(arguments.flows)], arguments.platform)
+
+
+def _explore(arguments: argparse.Namespace) -> int:
+    if not arguments.test_system:
+        raise explore.ExploreError("The explorer taps real buttons. If the app uses a test system and made-up accounts, "
+                                   "add --test-system. Never explore an app that uses live data.")
+    if not re.fullmatch(r"[A-Za-z]\w*(\.\w+)+", arguments.app):
+        raise explore.ExploreError(f"{arguments.app} is not an Android app id, such as com.example.shop.")
+    if arguments.platform == "ios":
+        raise explore.ExploreError("The explorer works on Android only.")
+    first = [load_flow(arguments.start)] if arguments.start else []
+    plan = explore.Exploration(arguments.app, arguments.max_screens, arguments.minutes,
+                               avoid=tuple(arguments.avoid), covers=tuple(arguments.avoid_covers),
+                               allow=tuple(arguments.allow))
+    return _run(arguments, [*first, plan], "android")
+
+
+def _run(arguments: argparse.Namespace, flows: list, platform: str | None) -> int:
+    values = compare.load_values(arguments.values) if arguments.values else []
     env = _environment(arguments.env)
     people = personas.choose(arguments.persona, arguments.personas_file)
+    for plan in flows:
+        if isinstance(plan, explore.Exploration):
+            plan.check_languages([p.language for p in people])
     if people and all(f.is_web for f in flows):
         raise personas.PersonaError("Personas change phone settings, so they do not work with web flows.")
     out = _results_folder(arguments.out)
     signal.signal(signal.SIGTERM, _interrupt)  # so that a persona's settings are put back
     with Maestro(out / "maestro.log") as maestro:
         needs_device = any(not f.is_web for f in flows)
-        device = choose_device(maestro.devices(), arguments.device, arguments.platform) if needs_device else None
-        results = run(maestro, flows, device, Options(out, env, arguments.app_name), _say, people)
+        device = choose_device(maestro.devices(), arguments.device, platform) if needs_device else None
+        results = run(maestro, flows, device, Options(out, env, arguments.app_name, values), _say, people)
     _say(_summary(results))
     _write(out, results)
     if results["stopped"]:
@@ -134,15 +193,33 @@ def _personas(arguments: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _changed(arguments: argparse.Namespace) -> int:
+    plan = changes.plan(arguments.results, arguments.since)
+    _say(f"Compared with {plan['since']}." if plan["since"]
+         else "No earlier run with a review was found, so every screen is new.")
+    _say(f"{len(plan['look_at'])} to look at, {len(plan['unchanged'])} unchanged.")
+    for item in plan["look_at"]:
+        _say(f"  {item['screen']}  {item.get('as', '')}  after: {item['after']}")
+    _say(f"List: {(arguments.results / changes.PLAN_NAME).resolve()}")
+    _warn_about_key()
+    return EXIT_OK
+
+
+def _warn_about_key() -> None:
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        _say("Note: ANTHROPIC_API_KEY is set, so Claude Code may charge a review to that key and not to your Claude plan.")
+
+
 def _doctor(_arguments: argparse.Namespace) -> int:
     maestro = shutil.which("maestro")
     java_ok = _runs(["java", "-version"])
     rows = [("Maestro", bool(maestro), "needed. https://docs.maestro.dev/getting-started/installing-maestro"),
             ("Java", java_ok, "needed by Maestro. Install Java 17 or later and set JAVA_HOME"),
-            ("adb", bool(personas.find_adb()), "for Android. Without it, button sizes are estimated"),
+            ("adb", bool(find_adb()), "for Android. Without it, button sizes are estimated"),
             ("Xcode tools", bool(shutil.which("xcrun")), "for iOS simulators, on a Mac only")]
     for name, ok, note in rows:
         _say(f"{'ok     ' if ok else 'missing'}  {name}{'' if ok else ': ' + note}")
+    _warn_about_key()
     return EXIT_OK if maestro and java_ok else EXIT_SETUP
 
 

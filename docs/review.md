@@ -34,4 +34,16 @@ screenproof report screenproof-results/<date and time> --review review.json
 
 `box` is `[left, top, right, bottom]` in pixels of the picture in `screens/`. Leave it out if the fault is the whole screen. `severity` is `high`, `medium` or `low`.
 
+## Reviewing only what changed
+
+After the first review, run your tests again and then:
+
+```bash
+screenproof changed screenproof-results/<date and time>
+```
+
+It compares the run with the newest earlier one that has a `review.json`. It writes `to-review.json` with the screens to look at, who to read each one as, and what the earlier review said about screens that have not changed. Copy those `dismiss` and `add` entries into the new review.
+
+A screen counts as unchanged only if its words are the same and its picture is almost the same.
+
 Dismissed findings stay in the PDF with their reasons. A failed test cannot be dismissed. `results.json` is never changed by a review.

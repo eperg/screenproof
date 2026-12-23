@@ -6,22 +6,25 @@ import hashlib
 import io
 import json
 import re
-import subprocess
 import time
 from collections.abc import Callable, Sequence
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
 from PIL import Image
 
-from . import __version__, checks
+from . import __version__, checks, compare
 from . import screen as screens
+from .android import density as android_density
+from .android import keyboard_top
+from .android import language as android_language
 from .browser import Browser, StrayPage
+from .explore import Exploration, ExploreError, Explorer, OutsideApp, Phone
 from .flows import Flow
 from .maestro import WEB_DEVICE, Device, Maestro, MaestroError
-from .personas import Persona, PersonaError, applied, find_adb
+from .personas import Persona, PersonaError, applied, keep_language
 
 SETTLE_TRIES = 12
 SETTLE_PAUSE = 0.4
@@ -34,6 +37,7 @@ class Options:
     out: Path
     env: dict[str, str]
     app_name: str
+    values: Sequence[compare.Value] = ()
 
 
 class Redactor:
@@ -59,7 +63,7 @@ def choose_device(devices: list[Device], wanted: str | None, platform: str | Non
     raise MaestroError(f"More than one device is switched on. Choose one with --device.\nSwitched on:\n{listed}")
 
 
-def run(maestro: Maestro, flows: list[Flow], device: Device | None, options: Options,
+def run(maestro: Maestro, flows: Sequence[Flow | Exploration], device: Device | None, options: Options,
         say: Callable[[str], None], personas: Sequence[Persona] = ()) -> dict:
     """Runs every flow and returns the results, which are also written to results.json."""
     recorder = _Recorder(maestro, options)
@@ -71,6 +75,7 @@ def run(maestro: Maestro, flows: list[Flow], device: Device | None, options: Opt
         tests += done
         if record:
             records.append({**record, "notes": notes})
+    notes = recorder.compare_screens(records)
     results = {
         "tool": f"ScreenProof {__version__}",
         "app": options.app_name,
@@ -79,6 +84,7 @@ def run(maestro: Maestro, flows: list[Flow], device: Device | None, options: Opt
         "devices": sorted({t["device"] for t in tests}),
         "stopped": stopped,
         "personas": records,
+        "value_notes": notes,
         "web_width_estimated": recorder.web_width_estimated,
         "tests": tests,
         "screens": recorder.screens,
@@ -88,7 +94,8 @@ def run(maestro: Maestro, flows: list[Flow], device: Device | None, options: Opt
     return results
 
 
-def _rounds(flows: list[Flow], personas: Sequence[Persona]) -> list[tuple[Persona | None, list[Flow]]]:
+def _rounds(flows: Sequence[Flow | Exploration],
+            personas: Sequence[Persona]) -> list[tuple[Persona | None, Sequence[Flow | Exploration]]]:
     """Web flows run once, as a persona's settings are those of a phone."""
     if not personas:
         return [(None, flows)]
@@ -96,18 +103,20 @@ def _rounds(flows: list[Flow], personas: Sequence[Persona]) -> list[tuple[Person
     return ([(None, web)] if web else []) + ([(p, phone) for p in personas] if phone else [])
 
 
-def _run_round(recorder: _Recorder, persona: Persona | None, flows: list[Flow], device: Device | None,
+def _run_round(recorder: _Recorder, persona: Persona | None, flows: Sequence[Flow | Exploration], device: Device | None,
                say: Callable[[str], None], stopped: str | None) -> tuple[list[dict], str | None, list[str]]:
     """The tests of one persona, the reason to stop the run if there is one, and notes on the settings."""
     tests, notes = [], []
-    recorder.start(persona)
+    apps = tuple(dict.fromkeys(f.app_id for f in flows if f.app_id))
+    recorder.start(persona, apps, [text for f in flows for text in f.typed])
     if not stopped:
         try:
             if persona:
                 say(f"\nAs {persona.name}: {persona.settings}")
-            with applied(device, persona) if persona else nullcontext([]) as notes:
+            with applied(device, persona, apps) if persona else nullcontext([]) as notes:
                 for flow in flows:
-                    test, stopped = recorder.run_flow(flow, device, say)
+                    act = recorder.explore if isinstance(flow, Exploration) else recorder.run_flow
+                    test, stopped = act(flow, device, say)
                     tests.append(test)
                     if stopped:
                         break
@@ -135,17 +144,22 @@ class _Recorder:
         self._by_issue: dict[tuple, int] = {}
         self._densities: dict[str, float | None] = {}
         self._persona: str | None = None
+        self._person: Persona | None = None
+        self._apps: Sequence[str] = ()
+        self._typed: Sequence[str] = ()
+        self._parsed: screens.Screen | None = None
         self._same: list[tuple] = []  # what makes each finding the same fault for another persona
         (options.out / "screens").mkdir(parents=True, exist_ok=True)
 
-    def start(self, persona: Persona | None) -> None:
+    def start(self, persona: Persona | None, apps: Sequence[str] = (), typed: Sequence[str] = ()) -> None:
         """Forgets what was seen of the last persona's screens, as this one's have other sizes and colours."""
         self._persona = persona.id if persona else None
+        self._person, self._apps, self._typed = persona, apps, typed
         self._by_look, self._by_issue, self._densities = {}, {}, {}
 
     def run_flow(self, flow: Flow, device: Device | None, say: Callable[[str], None]) -> tuple[dict, str | None]:
         """The result of one flow, and the reason the whole run must stop, if there is one."""
-        self._clean = Redactor([*self._options.env.values(), *flow.typed])
+        self._clean = Redactor([*self._options.env.values(), *self._typed, *flow.typed])
         target = Device(WEB_DEVICE, "Chromium", "web") if flow.is_web else device
         if target is None:
             raise MaestroError(f"{flow.path.name} needs a phone, but no device was chosen.")
@@ -156,6 +170,8 @@ class _Recorder:
             try:
                 outcome = self._maestro.run(target.id, step.yaml_text, self._options.env) if step.yaml_text else None
                 ok = outcome is None or outcome.ok
+                if self._person and self._person.language:
+                    keep_language(target, self._person, self._apps)
                 screen_id = self._capture(target, flow, label)
             except (MaestroError, StrayPage) as error:
                 failure = stopped = _short(self._clean(str(error)))
@@ -172,22 +188,79 @@ class _Recorder:
                 break
         return _test(flow, target, steps, failure, round(time.time() - started)), stopped
 
-    def _capture(self, device: Device, flow: Flow, label: str) -> str:
+    def explore(self, plan: Exploration, device: Device, say: Callable[[str], None]) -> tuple[dict, str | None]:
+        """Opens every screen it can reach, and reports it like a test. It fails if the app closes unexpectedly."""
+        self._clean = Redactor([*self._options.env.values(), *self._typed])
+        started, failure, stopped, why = time.time(), None, None, "It could not start."
+
+        def look(label: str) -> tuple[str, screens.Screen]:
+            if self._person and self._person.language and keep_language(device, self._person, self._apps):
+                time.sleep(SETTLE_PAUSE)
+            return self._capture(device, plan, self._clean(label), phone.is_in_app), self._parsed
+
+        def peek() -> screens.Screen:
+            size = self.screens[-1]["width"], self.screens[-1]["height"]
+            return screens.parse(self._maestro.inspect(device.id), False, size, None, keyboard_top(device.id))
+
+        say(f"\n{plan.name}  [{device.platform}]")
+        explorer, phone = None, Phone(self._maestro, device.id, plan.app)
+        try:
+            plan.check_languages([android_language(device.id, plan.app)])
+            explorer = Explorer(plan, phone, look, peek, lambda text: say(self._clean(text)))
+            why = explorer.run()
+        except (MaestroError, ExploreError, OutsideApp) as error:
+            failure = stopped = _short(self._clean(str(error)))
+            self._append("failed-step", plan.name, failure, None, None, plan.name)
+            say(f"  STOP  {failure}")
+        steps = [{**s, "label": self._clean(s["label"])} for s in explorer.steps] if explorer else []
+        for label, screen_id in explorer.crashes if explorer else []:
+            failure = failure or "The app closed unexpectedly. See the problems found."
+            self._append("crash", self._clean(label), f"It closed after: {self._clean(label)}.", screen_id, None, plan.name)
+        say(f"  {why}")
+        test = _test(plan, device, steps, failure, round(time.time() - started))
+        return {**test, "steps_total": len(steps), "explored": {
+            "why_it_ended": why if not stopped else failure,
+            "taps": explorer.taps if explorer else 0,
+            "left_alone": [self._clean(n) for n in explorer.left_alone] if explorer else [],
+            "unnamed": len(explorer.unnamed) if explorer else 0,
+            "covered": len(explorer.covered) if explorer else 0,
+            "opened_other_apps": [self._clean(n) for n in explorer.left_app] if explorer else [],
+            "not_reached": explorer.not_reached if explorer else 0}}, stopped
+
+    def compare_screens(self, personas: list[dict]) -> list[str]:
+        """Adds what only shows when screens are compared, and returns notes on values that could not be."""
+        differ, notes = compare.values_that_differ(self.screens, list(self._options.values))
+        found = [*differ, *compare.text_that_stays_small(self._options.out, self.screens, personas),
+                 *compare.text_not_translated(self.screens, personas, self._options.app_name)]
+        for seen in found:
+            self._persona = seen.screen["persona"]
+            self._append(seen.kind, seen.text, seen.detail, seen.screen["id"], seen.box, seen.screen["test"])
+        return notes
+
+    def _capture(self, device: Device, flow: Flow | Exploration, label: str,
+                 is_in_app: Callable[[], bool] | None = None) -> str:
         is_web = device.id == WEB_DEVICE
         window_width = self._browser.window_width() if is_web else None
         tree, picture = self._settled(device)
+        if is_in_app and not is_in_app():  # asked after the picture, as an app can take a moment to open another
+            raise OutsideApp
         if is_web:
             window_width = self._browser.window_width() or window_width
             self.web_width_estimated = self.web_width_estimated or window_width is None
-        look = hashlib.sha256((device.id + json.dumps(tree, sort_keys=True)).encode()).hexdigest()
+        image = Image.open(io.BytesIO(picture)).convert("RGB")
+        keyboard = keyboard_top(device.id) if device.platform == "android" else None
+        self._parsed = parsed = screens.parse(tree, is_web, image.size, window_width, keyboard)
+        shown = (device.id, keyboard, [replace(e, focused=False) for e in parsed.elements])
+        look = hashlib.sha256(repr(shown).encode()).hexdigest()
         if look in self._by_look:
             return self._by_look[look]
-        image = Image.open(io.BytesIO(picture)).convert("RGB")
         screen_id = f"s{len(self.screens) + 1:03d}"
         image.save(self._options.out / "screens" / f"{screen_id}.png")
-        parsed = screens.parse(tree, is_web, image.size, window_width)
+        scale = image.width / parsed.width if parsed.width else 1
         self.screens.append({"id": screen_id, "file": f"screens/{screen_id}.png", "test": flow.name, "step": label,
-                             "persona": self._persona, "platform": parsed.platform, "width": image.width, "height": image.height})
+                             "persona": self._persona, "platform": parsed.platform, "width": image.width, "height": image.height,
+                             "density": (self._density(device) or 1) * scale,  # pixels of the picture per dp
+                             "texts": [{**t, "text": self._clean(t["text"])} for t in checks.words_on(parsed, image.width)]})
         for finding in checks.check_screen(parsed, image, self._density(device)):
             self._add(finding, screen_id, flow.name)
         self._by_look[look] = screen_id
@@ -248,30 +321,16 @@ class _Recorder:
         return len(self.findings) - 1
 
 
-def _test(flow: Flow, device: Device, steps: list[dict], failure: str | None, seconds: int) -> dict:
+def _test(flow: Flow | Exploration, device: Device, steps: list[dict], failure: str | None, seconds: int) -> dict:
     return {"name": flow.name, "file": flow.path.name, "device": f"{device.name} ({device.platform})",
             "ok": failure is None, "failure": failure, "seconds": seconds,
             "steps": steps, "steps_total": len(flow.steps), "checked_every_step": flow.is_split}
 
 
-def _not_run(flow: Flow, device: Device | None) -> dict:
+def _not_run(flow: Flow | Exploration, device: Device | None) -> dict:
     target = Device(WEB_DEVICE, "Chromium", "web") if flow.is_web or device is None else device
     return _test(flow, target, [], "Not run, because the run stopped before this test.", 0)
 
 
 def _short(message: str) -> str:
     return re.sub(r"\s+", " ", message).replace("Failed to run flow: ", "").strip()[:300]
-
-
-def android_density(device_id: str) -> float | None:
-    """Pixels per dp from adb, or None if adb is not available."""
-    adb = find_adb()
-    if not adb:
-        return None
-    try:
-        answer = subprocess.run([adb, "-s", device_id, "shell", "wm", "density"],
-                                capture_output=True, text=True, timeout=10, check=True).stdout
-    except (subprocess.SubprocessError, OSError):
-        return None
-    values = re.findall(r"density:\s*(\d+)", answer)
-    return int(values[-1]) / 160 if values else None

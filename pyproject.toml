@@ -12,7 +12,7 @@ license = "MIT"
 license-files = ["LICENSE", "src/screenproof/fonts/LICENSE-DejaVu.txt"]
 authors = [{ name = "Eper Gaboni" }]
 keywords = ["maestro", "mobile testing", "android", "ios", "web", "layout", "pdf report", "claude code"]
-dependencies = ["fpdf2>=2.8,<3", "pillow>=10.3", "pyyaml>=6", "websocket-client>=1.7"]
+dependencies = ["fpdf2>=2.8,<3", "pillow>=10.3", "pyyaml>=6", "uharfbuzz>=0.40", "websocket-client>=1.7"]
 
 [project.urls]
 Homepage = "https://github.com/eperg/screenproof"
