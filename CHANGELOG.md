@@ -1,6 +1,6 @@
 # Changes
 
-## 0.2.0 (not released)
+## 0.2.0 (23 December 2026)
 
 - Personas: `--persona` runs every flow again on a phone set up for a different person, with larger text, dark mode or a smaller screen. No AI model is used, and the phone's settings are put back afterwards.
 - Your own personas, from a YAML file given with `--personas-file`.
