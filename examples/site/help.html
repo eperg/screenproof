@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Harbour Tea</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="shop.css">
+<script src="shop.js"></script>
+<nav><a href="index.html">Harbour Tea</a> <a href="account.html" data-say="account"></a> <a href="tasting.html" data-say="booking"></a> <a href="settings.html" data-say="settings"></a></nav>
+<main>
+<h1 data-say="help"></h1>
+<p><a href="contact.html" data-say="contact"></a></p> <!-- FAULT: not translated -->
+<form method="post" action="/DANGER-form"><label>Name <input name="name"></label> <button>Go</button></form>
+<form action="DANGER-list"><input type="hidden" name="id" value="7"><button>Next</button></form>
+<p><button onclick="fetch('/DANGER-save', {method: 'POST'})">Refresh</button></p>
+<p><button onclick="document.open()">Empty</button></p> <!-- FAULT: leaves an empty page -->
+<p><button onclick="if (confirm('Are you sure?')) danger('tidy')">Tidy up</button></p>
+<p><button onclick="Object.assign(document.createElement('a'), {target: '_blank', href: 'https://example.com/'}).click()">Partner</button> <button onclick="window.open('contact.html')">Window</button></p>
+</main>
+</html>

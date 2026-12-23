@@ -24,7 +24,8 @@ def build(folder: Path, results: dict, target: Path) -> Path:
     lines += _faults(folder, results)
     lines += [f"- {_plain(note)}" for note in results.get("value_notes", [])] + [""] if results.get("value_notes") else []
     lines += ["## How this was written", "",
-              "From the recorded steps and automatic checks. Each person is a set of phone settings, not an AI or a real tester.",
+              "From the recorded steps and automatic checks. "
+              "Each person is a set of phone or browser settings, not an AI or a real tester.",
               *([STATE_WARNING] if results.get("personas") else []),
               *([] if results.get("reviewer") else ["Nobody has reviewed the findings yet, so some may be false alarms."]), ""]
     target.write_text("\n".join(lines), encoding="utf-8")
@@ -43,7 +44,7 @@ def _person(person: dict, results: dict) -> list[str]:
     tests = [t for t in results["tests"] if t.get("persona") == person["id"]]
     lines = [f"## {_plain(person['name'])}", ""]
     if person["settings"]:
-        lines += [f"{_plain(person['about'])} Phone set to {person['settings']}.".strip(), ""]
+        lines += [f"{_plain(person['about'])} Set to {person['settings']}.".strip(), ""]
     lines += [f"Completed {sum(t['ok'] for t in tests)} of {len(tests)} tests.", ""]
     lines += [line for test in tests for line in _journey(test)]
     lines += [f"- {_plain(note)}" for note in person["notes"]]

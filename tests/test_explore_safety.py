@@ -19,7 +19,7 @@ SIZE = (1080, 1920)
 class StillPhone:
     """A phone that shows one screen and notes where it is tapped."""
 
-    app = APP
+    app, start_label, elsewhere = APP, "Start the app", "another app"
 
     def __init__(self):
         self.acts = []

@@ -1,0 +1,7 @@
+body { font: 1rem/1.5 system-ui, sans-serif; margin: 0; color: #1c2026; background: #fff; }
+nav { padding: 1rem 1.5rem; background: #eef1f4; display: flex; flex-wrap: wrap; gap: 1rem; }
+main { padding: 1.5rem; max-width: 40rem; }
+button, .press { font: inherit; padding: .75rem 1.25rem; border: 0; border-radius: .5rem; background: #1d5c4d; color: #fff; cursor: pointer; }
+.pale { color: #c4c8cc; }  /* FAULT: too pale to read on white */
+.fixed { font-size: 16px; } /* FAULT: ignores the reader's text size */
+.far { margin-top: 60rem; }

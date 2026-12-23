@@ -244,23 +244,22 @@ def test_a_phone_that_refuses_a_persona_stops_the_run_but_keeps_earlier_results(
     assert "stopped early" in written.build(tmp_path, results, tmp_path / "r.md").read_text()
 
 
-def test_web_flows_run_once_without_a_persona(tmp_path, canvas, phone, monkeypatch):
+def test_web_flows_run_as_each_persona_too(tmp_path, canvas, phone, monkeypatch):
     monkeypatch.setattr("screenproof.browser.Browser.window_width", lambda _self: 1080)
+    dressed = []
+    monkeypatch.setattr("screenproof.web.Page.prepare", lambda _self, person, _site=None: dressed.append(person.id))
     flows = [_flow(tmp_path, "site", "- launchApp\n", "url: https://example.com"), _flow(tmp_path, "app", "- launchApp\n")]
     (tmp_path / "out").mkdir()
     results = run(FakeMaestro([(tree(), canvas[0])]), flows, PHONE, Options(tmp_path / "out", {}, "Demo"),
                   lambda _t: None, [ALEX, SAM])
-    assert [(t["name"], t["persona"]) for t in results["tests"]] == [("site", None), ("app", "alex"), ("app", "sam")]
-    assert "Web tests" in written.build(tmp_path, results, tmp_path / "r.md").read_text()
+    assert [(t["name"], t["persona"]) for t in results["tests"]] == [("site", "alex"), ("app", "alex"), ("site", "sam"), ("app", "sam")]
+    assert dressed == ["alex", "sam"]
+    assert "Web tests" not in written.build(tmp_path, results, tmp_path / "r.md").read_text()
 
 
-def test_the_command_lists_personas_and_refuses_them_for_web_only(tmp_path, capsys):
+def test_the_command_lists_personas(capsys):
     assert cli.main(["personas"]) == 0
     assert "margaret" in capsys.readouterr().out
-    _flow(tmp_path, "site", "- launchApp\n", "url: https://example.com")
-    assert cli.main(["test", str(tmp_path / "site.yaml"), "--persona", "alex", "--out", str(tmp_path / "out")]) == 2
-    assert "do not work with web" in capsys.readouterr().err
-    assert not (tmp_path / "out").exists()
 
 
 def test_a_request_to_end_the_program_counts_as_stopping():
@@ -294,7 +293,7 @@ def test_the_language_is_set_for_the_app_kept_and_put_back(monkeypatch, phone, b
 
 def test_a_language_that_cannot_be_set_is_noted(monkeypatch, phone):
     FakeLanguages(monkeypatch, phone, "", answer=None)
-    for device, apps, words in ((PHONE, ["demo"], "older than Android 13"), (PHONE, [], "app's id"), (SIMULATOR, ["demo"], "Android 13")):
+    for device, apps, words in ((PHONE, ["demo"], "older than Android 13"), (PHONE, [], "app's id"), (SIMULATOR, ["demo"], "on an iPhone simulator")):
         with applied(device, GRETA, apps) as notes:
             assert words in notes[0]
 

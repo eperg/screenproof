@@ -8,7 +8,7 @@ from PIL import Image
 
 from . import pixels
 from .layers import are_separate_layers, is_in_sideways_list, scroll_areas, visible_box
-from .screen import Box, Element, Screen
+from .screen import MIN_FIELD_IN_VIEW, TEXT_VIEW, Box, Element, Screen, is_ios_status
 
 ANDROID_TARGET_DP = 48
 # Rounding can make a 48 dp button measure slightly less.
@@ -23,9 +23,7 @@ MAX_BUTTON_SHARE = 0.3
 DEFAULT_ANDROID_WIDTH_DP = 411
 # The least the accessibility guidelines (WCAG) allow for large text. Small text needs 4.5, but smooth edges make
 # thin letters measure paler than they are.
-IOS_STATUS_BOTTOM = 50  # points
 MIN_CONTRAST_RATIO = 3.0
-MIN_FIELD_IN_VIEW = 0.5
 
 TITLES = {
     "cut-off": "Text is cut short",
@@ -38,15 +36,18 @@ TITLES = {
     "low-contrast": "Text is hard to read against its background",
     "keyboard-covers": "The keyboard covers the field",
     "crash": "The app closed unexpectedly",
+    "broken-page": "The page did not load properly",
+    "broken-image": "A picture did not load",
+    "page-error": "The page has a script error",
     "values-differ": "Two screens show different values",
-    "fixed-text": "Text ignores the phone's text size",
+    "fixed-text": "Text ignores the reader's text size",
     "untranslated": "Text is not translated",
 }
 SEVERITIES = {
     "failed-step": "high", "overlap": "medium", "off-screen": "medium", "cut-off": "medium",
     "spill": "medium", "no-name": "medium", "small-target": "low",
     "low-contrast": "medium", "keyboard-covers": "high", "crash": "high", "values-differ": "high",
-    "fixed-text": "medium", "untranslated": "medium",
+    "fixed-text": "medium", "untranslated": "medium", "broken-page": "high", "broken-image": "medium", "page-error": "medium",
 }
 
 
@@ -66,8 +67,8 @@ def check_screen(screen: Screen, image: Image.Image, density: float | None = Non
     found = [f for t in texts for f in _check_text(t, screen, image, scale)]
     found += _overlaps(screen, texts, image, scale)
     found += [f for t in texts if (f := _contrast(t, screen, image, scale))]
+    found += _keyboard(screen, image, scale)
     if screen.platform == "android":
-        found += _keyboard(screen, image, scale)
         found += _targets(screen, scale, density or screen.width / DEFAULT_ANDROID_WIDTH_DP)
     return found
 
@@ -76,16 +77,11 @@ def words_on(screen: Screen, image_width: int) -> list[dict]:
     """Every piece of text in view, in reading order of the app, with its place in the picture."""
     scale = image_width / screen.width if screen.width else 1
     return [{"text": _words(e), "box": [round(v) for v in (b.x1, b.y1, b.x2, b.y2)]}
-            for e in _visible_texts(screen) if not _is_ios_status(e, screen) for b in [e.box.scaled(scale)]]
-
-
-def _is_ios_status(e: Element, screen: Screen) -> bool:
-    """The clock, signal and battery, which an iPhone lists as if they were part of the app."""
-    return screen.platform == "ios" and e.box.y2 <= IOS_STATUS_BOTTOM
+            for e in _visible_texts(screen) if not is_ios_status(e, screen) for b in [e.box.scaled(scale)]]
 
 
 def _contrast(e: Element, screen: Screen, image: Image.Image, scale: float) -> Finding | None:
-    if not e.enabled or e.is_field or _is_clipped(e, screen) or _is_ios_status(e, screen):
+    if not e.enabled or (e.is_field and e.kind != TEXT_VIEW) or _is_clipped(e, screen) or is_ios_status(e, screen):
         return None
     ratio = pixels.contrast(image, e.box.scaled(scale))
     if ratio is None or ratio >= MIN_CONTRAST_RATIO:
@@ -95,10 +91,13 @@ def _contrast(e: Element, screen: Screen, image: Image.Image, scale: float) -> F
 
 
 def _keyboard(screen: Screen, image: Image.Image, scale: float) -> list[Finding]:
-    """Maestro leaves out what the keyboard covers, so a hidden field shows as no field in use at all."""
+    """A field behind the keyboard is not among the elements, so it shows as no field in use at all."""
     if screen.keyboard_top is None:
         return []
-    fields = [e for e in screen.elements if e.focused]
+    if screen.platform == "ios" and not screen.has_covered_field:
+        return []
+    # An iPhone does not say which field is in use, so any field in view is taken to be the one.
+    fields = [e for e in screen.elements if (e.is_field if screen.platform == "ios" else e.focused)]
     if any(screen.keyboard_top - e.box.y1 >= MIN_FIELD_IN_VIEW * e.box.height for e in fields):
         return []
     name = fields[0].name if fields else ""
@@ -153,7 +152,7 @@ def _has_neighbour(e: Element, screen: Screen) -> bool:
 
 
 def _overlaps(screen: Screen, texts: list[Element], image: Image.Image, scale: float) -> list[Finding]:
-    buttons = [e for e in screen.elements if e.clickable]
+    buttons = [e for e in screen.elements if e.clickable and screen.platform != "ios"]
     drawn = [replace(e, box=pixels.drawn_part(image, box.scaled(scale)).scaled(1 / scale))
              for e in texts if (box := visible_box(e, screen))]
     pairs = [(a, b, MIN_TEXT_OVERLAP) for i, a in enumerate(drawn) for b in drawn[i + 1:]]

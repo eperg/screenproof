@@ -15,6 +15,7 @@ from pathlib import Path
 import yaml
 
 from .android import BASE_DENSITY, ask, find_adb
+from .iphone import languages as ios_languages
 from .maestro import Device
 
 COMMAND_TIMEOUT = 20
@@ -133,7 +134,9 @@ def applied(device: Device, persona: Persona, apps: Sequence[str] = ()) -> Itera
     before += languages
     try:
         notes = [*change(device.id, persona), *notes]
-        if languages:
+        if languages and device.platform == "ios":
+            _run(["xcrun", "simctl", "spawn", device.id, "defaults", "write", "-g", "AppleLanguages", "-array", persona.language])
+        elif languages:
             keep_language(device, persona, apps)
         yield notes
     finally:
@@ -144,8 +147,8 @@ def _languages_now(device: Device, persona: Persona, apps: Sequence[str]) -> tup
     """The commands that bring back each app's language, or a note if it cannot be changed."""
     if not persona.language:
         return [], []
-    if device.platform != "android":
-        return [], ["The language was not changed, as ScreenProof can only do that on Android 13 or later."]
+    if device.platform == "ios":
+        return _ios_languages_now(device.id)
     if not apps:
         return [], ["The language was not changed, because no flow gives the app's id."]
     back = []
@@ -159,10 +162,18 @@ def _languages_now(device: Device, persona: Persona, apps: Sequence[str]) -> tup
     return back, []
 
 
+def _ios_languages_now(device_id: str) -> tuple[list[list[str]], list[str]]:
+    now = ios_languages(device_id)
+    if now is None:
+        return [], ["The language was not changed, as ScreenProof can only do that on an iPhone simulator."]
+    settings = ["xcrun", "simctl", "spawn", device_id, "defaults"]
+    return [[*settings, *(["write", "-g", "AppleLanguages", "-array", *now] if now else ["delete", "-g", "AppleLanguages"])]], []
+
+
 def keep_language(device: Device, persona: Persona, apps: Sequence[str]) -> bool:
     """Sets the persona's language where it is missing, as clearing an app's data also clears its language."""
     if not persona.language or device.platform != "android":
-        return False
+        return False  # an iPhone simulator has one language for all its apps, and clearing an app's data leaves it
     changed = False
     for app in apps:
         listed = re.search(r"are \[(.*?)\]", ask(device.id, "cmd", "locale", "get-app-locales", app) or "")

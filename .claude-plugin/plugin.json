@@ -1,6 +1,6 @@
 {
   "name": "screenproof",
-  "version": "0.3.1",
+  "version": "0.5.0",
   "description": "Run Maestro tests on Android, iOS and web, find layout faults on every screen, mark them in red, and write a PDF report.",
   "author": { "name": "Eper Gaboni", "url": "https://epergaboni.com" },
   "homepage": "https://github.com/eperg/screenproof",
