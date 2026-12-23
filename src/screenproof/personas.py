@@ -5,17 +5,16 @@ No AI model is involved. A persona is a set of phone settings, which are put bac
 
 from __future__ import annotations
 
-import os
 import re
-import shutil
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
 
+from .android import BASE_DENSITY, ask, find_adb
 from .maestro import Device
 
 COMMAND_TIMEOUT = 20
@@ -23,10 +22,10 @@ TEXT_SIZES = (0.8, 2.0)  # the range Android offers
 SCREEN_SIDES = (240, 1400)
 SMALL_PHONE = (360, 640)
 DP_PIXELS = 2  # pixels per dp when a smaller screen is imitated
-BASE_DENSITY = 160
 STATE_WARNING = ("Personas run one after another on the same phone. Unless each flow clears the app's data, a later persona may "
                  "start where the last one finished, so a fault seen by only one of them may not come from their settings.")
-FIELDS = {"id", "name", "about", "text_size", "theme", "screen"}
+FIELDS = {"id", "name", "about", "text_size", "theme", "screen", "language"}
+LANGUAGE = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})*")
 ID = re.compile(r"[a-z0-9][a-z0-9-]*")
 # Apple's text size settings, with the size of body text in points. 17 is the default.
 IOS_BODY = {
@@ -48,14 +47,17 @@ class Persona:
     text_size: float = 1.0
     theme: str = "light"
     screen: tuple[int, int] | None = None  # in dp; None leaves the phone's own screen
+    language: str | None = None  # such as ar or pt-BR; None leaves the app's own language
 
     @property
     def settings(self) -> str:
         size = f", {self.screen[0]} x {self.screen[1]} dp screen" if self.screen else ""
-        return f"text size {self.text_size:g}, {self.theme} mode{size}"
+        language = f", language {self.language}" if self.language else ""
+        return f"text size {self.text_size:g}, {self.theme} mode{size}{language}"
 
     def record(self) -> dict:
-        return {"id": self.id, "name": self.name, "about": self.about, "settings": self.settings, "notes": []}
+        return {"id": self.id, "name": self.name, "about": self.about, "settings": self.settings,
+                "text_size": self.text_size, "language": self.language, "notes": []}
 
 
 BUILT_IN = (
@@ -63,6 +65,8 @@ BUILT_IN = (
     Persona("margaret", "Margaret", "Has a small phone and reads with large text.", 1.3, "light", SMALL_PHONE),
     Persona("sam", "Sam", "Keeps the phone in dark mode.", 1.0, "dark"),
     Persona("joan", "Joan", "Has poor sight and uses very large text.", 2.0),
+    Persona("layla", "Layla", "Reads Arabic, from right to left.", language="ar"),
+    Persona("greta", "Greta", "Reads German, which has longer words.", language="de"),
 )
 
 
@@ -73,7 +77,8 @@ def choose(names: list[str], file: Path | None = None) -> list[Persona]:
     if not names:
         return own
     if "all" in names:
-        return list(known.values())
+        # Most flows look for words in one language, so built-in personas with another have to be asked for by name.
+        return [p for p in known.values() if not p.language or p in own]
     missing = [n for n in names if n not in known]
     if missing:
         raise PersonaError(f"No persona called {', '.join(missing)}. Choose from: {', '.join(known)}, all.")
@@ -110,21 +115,61 @@ def _persona(entry: object, where: str) -> Persona:
     if screen is not None and not (isinstance(screen, list) and len(screen) == 2 and all(
             type(v) is int and SCREEN_SIDES[0] <= v <= SCREEN_SIDES[1] for v in screen)):
         raise PersonaError(f"{where}: 'screen' must be [width, height] in dp, each from {SCREEN_SIDES[0]} to {SCREEN_SIDES[1]}.")
+    language = entry.get("language")
+    if language is not None and not (isinstance(language, str) and LANGUAGE.fullmatch(language)):
+        raise PersonaError(f"{where}: 'language' must be a code such as ar or pt-BR.")
     return Persona(key, str(entry.get("name") or key.capitalize()), str(entry.get("about") or ""), float(size), theme,
-                   tuple(screen) if screen else None)
+                   tuple(screen) if screen else None, language)
 
 
 @contextmanager
-def applied(device: Device, persona: Persona) -> Iterator[list[str]]:
+def applied(device: Device, persona: Persona, apps: Sequence[str] = ()) -> Iterator[list[str]]:
     """Sets the phone up for the persona and puts it back afterwards. Gives notes on anything left out."""
     if device.platform not in ("android", "ios"):
         raise PersonaError(f"Personas need an Android or iOS device, not {device.platform}.")
     read, change = (_android_now, _android_change) if device.platform == "android" else (_ios_now, _ios_change)
     before = read(device.id)
+    languages, notes = _languages_now(device, persona, apps)
+    before += languages
     try:
-        yield change(device.id, persona)
+        notes = [*change(device.id, persona), *notes]
+        if languages:
+            keep_language(device, persona, apps)
+        yield notes
     finally:
         _put_back(before)
+
+
+def _languages_now(device: Device, persona: Persona, apps: Sequence[str]) -> tuple[list[list[str]], list[str]]:
+    """The commands that bring back each app's language, or a note if it cannot be changed."""
+    if not persona.language:
+        return [], []
+    if device.platform != "android":
+        return [], ["The language was not changed, as ScreenProof can only do that on Android 13 or later."]
+    if not apps:
+        return [], ["The language was not changed, because no flow gives the app's id."]
+    back = []
+    for app in apps:
+        now = ask(device.id, "cmd", "locale", "get-app-locales", app) or ""
+        listed = re.search(r"are \[(.*?)\]", now)
+        if not listed:
+            return [], [f"The language was not changed. The phone may be older than Android 13, or {app} is not installed."]
+        back.append([*_shell(device.id), "cmd", "locale", "set-app-locales", app,
+                     *(["--locales", listed[1].replace(" ", "")] if listed[1] else [])])
+    return back, []
+
+
+def keep_language(device: Device, persona: Persona, apps: Sequence[str]) -> bool:
+    """Sets the persona's language where it is missing, as clearing an app's data also clears its language."""
+    if not persona.language or device.platform != "android":
+        return False
+    changed = False
+    for app in apps:
+        listed = re.search(r"are \[(.*?)\]", ask(device.id, "cmd", "locale", "get-app-locales", app) or "")
+        if listed and listed[1].casefold() != persona.language.casefold():
+            _run([*_shell(device.id), "cmd", "locale", "set-app-locales", app, "--locales", persona.language])
+            changed = True
+    return changed
 
 
 def _put_back(commands: list[list[str]]) -> None:
@@ -208,22 +253,16 @@ def _run(command: list[str]) -> str:
         raise PersonaError(f"Could not change the phone's settings: {error}") from error
 
 
-def find_adb() -> str | None:
-    """adb from the PATH, or from the usual Android SDK folders."""
-    folders = [os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK_ROOT"),
-               Path.home() / "Library/Android/sdk", Path.home() / "Android/Sdk"]
-    places = [str(Path(f) / "platform-tools") for f in folders if f]
-    return shutil.which("adb") or shutil.which("adb", path=os.pathsep.join(places))
-
-
 def seen_as(finding: dict, results: dict) -> str:
     """Which personas met a fault, or nothing when the run had none."""
-    people = {p["id"]: p["name"] for p in results.get("personas", [])}
-    seen = [name for key, name in people.items() if key in finding.get("seen_by", {})]
+    people = results.get("personas", [])
+    seen = [p for p in people if p["id"] in finding.get("seen_by", {})]
     if not seen:
         return ""
-    others = [name for name in people.values() if name not in seen]
-    return f"Seen as {', '.join(seen)}." + (f" Not seen as {', '.join(others)}." if others else "")
+    # The same fault has other words in another language and is listed apart, so it cannot be said to be missing there.
+    languages = {p.get("language") for p in seen}
+    others = [p["name"] for p in people if p not in seen and p.get("language") in languages]
+    return f"Seen as {', '.join(p['name'] for p in seen)}." + (f" Not seen as {', '.join(others)}." if others else "")
 
 
 def screen_of(finding: dict, persona_id: str) -> str | None:

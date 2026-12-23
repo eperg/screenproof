@@ -15,7 +15,7 @@ def scroll_areas(e: Element, screen: Screen) -> list[Element]:
 
 def visible_box(e: Element, screen: Screen) -> Box | None:
     """The part of the element that the screen and its scrolling areas leave in view, or None."""
-    box: Box | None = Box(0, 0, screen.width, screen.height).intersection(e.box)
+    box: Box | None = Box(0, 0, screen.width, screen.bottom).intersection(e.box)
     for area in scroll_areas(e, screen):
         box = box and box.intersection(area.box)
     return box

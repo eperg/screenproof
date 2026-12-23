@@ -1,5 +1,14 @@
 # Changes
 
+## 0.3.0
+
+- `screenproof explore` opens every screen it can reach in an Android app, without a flow or an AI model. It leaves risky buttons alone and reports crashes.
+- `--values` compares values that must agree, such as a balance shown on two screens.
+- New checks: text too pale to read, the keyboard covering a field, text that ignores the phone's text size, and text left untranslated.
+- Personas can have a language. Two are built in: `layla` (Arabic) and `greta` (German).
+- `screenproof changed` lists the screens that are new or different since the last reviewed run, so that a review need not repeat itself.
+- A screen is no longer kept twice because the clock moved on.
+
 ## 0.2.1 (23 December 2026)
 
 - iOS: items scrolled behind a header or tab bar are no longer reported as overlapping.

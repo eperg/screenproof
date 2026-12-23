@@ -102,10 +102,19 @@ One of its two tests fails on purpose, so you can see how a failure is reported.
 | `--device ID` | Choose one device. |
 | `--persona ID` | Run the flows as this persona. Repeat for more, or use `all`. |
 | `--personas-file FILE` | Use your own personas from a YAML file. |
+| `--values FILE` | Compare [values that must agree](docs/values.md), such as a balance shown on two screens. |
 | `--out FOLDER` | Choose the results folder. It must be empty. |
 | `--fail-on-faults` | Exit with 1 for faults of high or medium severity, not only failed tests. |
 
 Exit codes: `0` passed, `1` a test failed, `2` ScreenProof could not run or had to stop early.
+
+## Exploring without a flow
+
+```bash
+screenproof explore com.example.shop --test-system --app-name "My Shop"
+```
+
+This opens every screen it can reach in an Android app, with no flow and no AI model. It leaves alone buttons that look risky, such as pay, delete or send, and lists them in the report. **It taps real buttons, so use it only with a test system.** [More about exploring](docs/explore.md).
 
 ## Personas
 
@@ -121,6 +130,10 @@ screenproof test .maestro --app-name "My App" --persona all
 | `margaret` | 1.3 times | Light | Small, 360 x 640 dp |
 | `sam` | Normal | Dark | The phone's own |
 | `joan` | 2 times | Light | The phone's own |
+| `layla` | Normal, in Arabic | Light | The phone's own |
+| `greta` | Normal, in German | Light | The phone's own |
+
+`all` means the first four. Layla and Greta change the app's language, which most flows are not written for, so ask for them by name. They work best with `explore`. Put `alex` first, so that there is something to compare with.
 
 The reports say who met each fault, for example *"Seen as Joan. Not seen as Alex."* To add your own, write a file and pass it with `--personas-file`:
 
@@ -131,6 +144,7 @@ The reports say who met each fault, for example *"Seen as Joan. Not seen as Alex
   text_size: 1.5        # 0.8 to 2.0
   theme: dark           # light or dark
   screen: [360, 740]    # width and height in dp, Android only
+  language: pt-BR       # Android 13 or later only
 ```
 
 Good to know:
@@ -151,10 +165,16 @@ Good to know:
 | Text running off the screen | Yes | Yes | Yes |
 | Text spilling out of its box | Yes | Yes | Yes |
 | Items overlapping | Yes | Yes | Yes |
+| Text too pale to read | Yes | Yes | Yes |
+| [Values that must agree](docs/values.md) | Yes | Yes | Yes |
+| Text that ignores the phone's text size (with personas) | Yes | Yes | No |
+| Keyboard covering the field in use | Yes | No | No |
+| Text left untranslated (with personas) | Yes | No | No |
+| App closing unexpectedly (with `explore`) | Yes | No | No |
 | Buttons under 48 x 48 dp | Yes | No | No |
 | Buttons with no name for screen readers | Yes | No | No |
 
-Maestro does not say which items can be tapped on iOS and web, so the last two checks are for Android only. [How each check works](docs/checks.md) explains the rules and the known false alarms.
+Maestro does not say which items can be tapped on iOS and web, so the last two checks are for Android only. The keyboard, language and crash checks read the phone with `adb`. [How each check works](docs/checks.md) explains the rules and the known false alarms.
 
 ## Limits
 
@@ -173,6 +193,8 @@ Maestro does not say which items can be tapped on iOS and web, so the last two c
 
 ## More
 
+- [Exploring without a flow](docs/explore.md)
+- [Values that must agree](docs/values.md)
 - [How each check works](docs/checks.md)
 - [Adding your own findings to a report](docs/review.md)
 - [Contributing](CONTRIBUTING.md)

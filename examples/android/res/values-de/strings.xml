@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="account">Mein Konto</string>
+  <string name="booking">Teeverkostung</string>
+  <string name="settings">Einstellungen</string>
+  <string name="sign">Anmelden</string>
+  <string name="help">Hilfe</string>
+  <string name="delete">Konto löschen</string>
+  <string name="pay">Jetzt bezahlen</string>
+  <string name="website">Website besuchen</string>
+  <string name="credit">Verfügbares Guthaben</string>
+  <string name="use">Nutzbares Guthaben</string>
+  <string name="note">Guthaben gilt zwölf Monate</string>
+  <string name="fixed1">Bestellungen</string>
+  <string name="fixed2">Neuigkeiten</string>
+  <string name="fixed3">Wochenbericht</string>
+  <string name="email">E-Mail-Adresse</string>
+  <string name="tasting">Sechs Tees probieren</string>
+  <string name="gifts">Geschenkkarten</string>
+</resources>

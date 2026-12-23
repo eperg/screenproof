@@ -10,6 +10,10 @@ from .screen import Box
 
 MIN_CONTRAST = 40
 MAX_AREA = 1_500_000
+PLAIN_BACKGROUND = 0.4  # share of the box in one colour
+NOT_BACKGROUND = 1.08
+LEAST_LETTERS = 0.0005  # share of the box that the letters' own colour covers, at the very least
+LEAST_PIXELS = 10
 
 
 def ink_mask(image: Image.Image, box: Box) -> list[list[bool]] | None:
@@ -200,3 +204,40 @@ def ink_runs_past(image: Image.Image, box: Box) -> Box | None:
     if last - edge < height * 0.25:
         return None
     return Box(box.x2, box.y1, reach.x1 + last, box.y2)
+
+
+def one_line_height(image: Image.Image, box: Box) -> int | None:
+    """Height of the letters in a box that holds one line of text."""
+    mask = ink_mask(image.convert("RGB"), box)
+    return _line_height(mask) if mask and _is_one_line(mask) else None
+
+
+def contrast(image: Image.Image, box: Box) -> float | None:
+    """The contrast ratio of the text in a box, or None if it is not on a plain background."""
+    x1, y1 = max(0, round(box.x1)), max(0, round(box.y1))
+    x2, y2 = min(image.width, round(box.x2)), min(image.height, round(box.y2))
+    area = (x2 - x1) * (y2 - y1)
+    if x2 - x1 < 3 or y2 - y1 < 5 or area > MAX_AREA:
+        return None
+    colours = sorted(image.crop((x1, y1, x2, y2)).getcolors(area), reverse=True)
+    count, back = colours[0]
+    if count < area * PLAIN_BACKGROUND:
+        return None
+    light = _luminance(back)
+    ink = sorted(((_ratio(light, _luminance(c)), n) for n, c in colours), reverse=True)
+    passed = 0
+    for ratio, n in ink:  # the letters' own colour is the strongest, and soft edges, borders and shadows come after it
+        passed += n
+        if passed >= max(LEAST_PIXELS, area * LEAST_LETTERS):
+            return ratio if ratio > NOT_BACKGROUND else None
+    return None
+
+
+def _luminance(colour: tuple[int, int, int]) -> float:
+    parts = [v / 255 for v in colour]
+    red, green, blue = (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in parts)
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def _ratio(a: float, b: float) -> float:
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05)

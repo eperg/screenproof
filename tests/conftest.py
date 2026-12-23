@@ -65,3 +65,6 @@ class FakeMaestro:
 @pytest.fixture(autouse=True)
 def no_waiting(monkeypatch):
     monkeypatch.setattr("screenproof.runner.SETTLE_PAUSE", 0)
+    monkeypatch.setattr("screenproof.explore.PAUSE", 0)
+    monkeypatch.setattr("screenproof.runner.keyboard_top", lambda _id: None)
+    monkeypatch.setattr("screenproof.runner.android_language", lambda _id, _app: "en-GB")

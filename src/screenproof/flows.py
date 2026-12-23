@@ -21,6 +21,7 @@ FILE_KEYS = {"file", "path"}
 PRIVATE_COMMANDS = {"inputText", "setClipboard"}
 # Values made during a flow live only inside one Maestro run. A flow can be split only if no two steps use the same one.
 CLIPBOARD_COMMANDS = {"copyTextFrom", "pasteText", "setClipboard"}
+APP_ID = re.compile(r"[A-Za-z][\w-]*(\.[\w-]+)+")
 OUTPUT_NAME = re.compile(r"\boutput\s*\.\s*(\w+)")
 ANY_OUTPUT = re.compile(r"\boutput\b(?!\s*\.\s*\w)")
 UNKNOWN = "?"
@@ -47,6 +48,7 @@ class Flow:
     steps: tuple[Step, ...]
     is_split: bool
     typed: tuple[str, ...]  # text the flow types, kept out of results
+    app_id: str | None = None  # None for web flows, and when it is a variable or not an id
 
 
 def find_flows(paths: list[Path]) -> list[Path]:
@@ -140,7 +142,12 @@ def load_flow(path: Path) -> Flow:
         steps = tuple(_step(header, c) for c in commands.value)
     else:
         steps = (Step("Whole flow (it passes values between steps)", _dump(header, commands.value)),)
-    return Flow(path, settings.get("name") or path.stem, "url" in settings, steps, can_split, typed)
+    return Flow(path, settings.get("name") or path.stem, "url" in settings, steps, can_split, typed, _app_id(settings))
+
+
+def _app_id(settings: dict) -> str | None:
+    app = settings.get("appId")
+    return app if isinstance(app, str) and APP_ID.fullmatch(app) else None
 
 
 def _with_sub_flows(commands: list, base: Path, seen: set[Path]) -> list:

@@ -119,3 +119,19 @@ def test_web_scale_follows_the_browser_window_when_it_changes(canvas):
 def test_an_empty_screen_has_no_findings():
     parsed = screen.parse({"elements": []}, False, (100, 200))
     assert check_screen(parsed, Image.new("RGB", (100, 200))) == []
+
+
+def test_pale_text_is_found_but_not_on_a_disabled_button(canvas):
+    image, write = canvas
+    pale, off, dark = write(100, 300, "Credit lasts", "#c4c8cc"), write(100, 500, "Not yet", "#c4c8cc"), write(100, 700, "Credit")
+    parsed = screen.parse(tree(node(pale, "Credit lasts"), node(off, "Not yet", enabled=False), node(dark, "Credit")), False, image.size)
+    assert [(f.kind, f.text) for f in check_screen(parsed, image, 2.625)] == [("low-contrast", "Credit lasts")]
+
+
+@pytest.mark.parametrize("top, is_shown, is_fault", [(300, True, False), (1480, True, True), (1700, False, True)])
+def test_a_field_behind_the_keyboard_is_found(canvas, top, is_shown, is_fault):
+    image, _ = canvas
+    fields = [node([50, top, 1000, top + 130], cls="android.widget.EditText", hint="Email", focused=True)] if is_shown else []
+    keys = node([5, 1600, 112, 1750], "q", clickable=True)
+    parsed = screen.parse(tree(*fields, keys), False, image.size, keyboard_top=1500)
+    assert [f.kind for f in check_screen(parsed, image, 2.625)] == (["keyboard-covers"] if is_fault else []), "the keys are not checked"

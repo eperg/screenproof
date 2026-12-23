@@ -21,6 +21,10 @@ MIN_TEXT_SIZE = 5
 # Anything larger is the backdrop behind a pop-up, not a button.
 MAX_BUTTON_SHARE = 0.3
 DEFAULT_ANDROID_WIDTH_DP = 411
+# The least the accessibility guidelines (WCAG) allow for large text. Small text needs 4.5, but smooth edges make
+# thin letters measure paler than they are.
+MIN_CONTRAST_RATIO = 3.0
+MIN_FIELD_IN_VIEW = 0.5
 
 TITLES = {
     "cut-off": "Text is cut short",
@@ -30,10 +34,18 @@ TITLES = {
     "small-target": "Button is too small to tap easily",
     "no-name": "Button has no name for screen readers",
     "failed-step": "Test step failed",
+    "low-contrast": "Text is hard to read against its background",
+    "keyboard-covers": "The keyboard covers the field",
+    "crash": "The app closed unexpectedly",
+    "values-differ": "Two screens show different values",
+    "fixed-text": "Text ignores the phone's text size",
+    "untranslated": "Text is not translated",
 }
 SEVERITIES = {
     "failed-step": "high", "overlap": "medium", "off-screen": "medium", "cut-off": "medium",
     "spill": "medium", "no-name": "medium", "small-target": "low",
+    "low-contrast": "medium", "keyboard-covers": "high", "crash": "high", "values-differ": "high",
+    "fixed-text": "medium", "untranslated": "medium",
 }
 
 
@@ -52,9 +64,40 @@ def check_screen(screen: Screen, image: Image.Image, density: float | None = Non
     texts = _visible_texts(screen)
     found = [f for t in texts for f in _check_text(t, screen, image, scale)]
     found += _overlaps(screen, texts, image, scale)
+    found += [f for t in texts if (f := _contrast(t, screen, image, scale))]
     if screen.platform == "android":
+        found += _keyboard(screen, image, scale)
         found += _targets(screen, scale, density or screen.width / DEFAULT_ANDROID_WIDTH_DP)
     return found
+
+
+def words_on(screen: Screen, image_width: int) -> list[dict]:
+    """Every piece of text in view, in reading order of the app, with its place in the picture."""
+    scale = image_width / screen.width if screen.width else 1
+    return [{"text": _words(e), "box": [round(v) for v in (b.x1, b.y1, b.x2, b.y2)]}
+            for e in _visible_texts(screen) for b in [e.box.scaled(scale)]]
+
+
+def _contrast(e: Element, screen: Screen, image: Image.Image, scale: float) -> Finding | None:
+    if not e.enabled or e.is_field or _is_clipped(e, screen):
+        return None
+    ratio = pixels.contrast(image, e.box.scaled(scale))
+    if ratio is None or ratio >= MIN_CONTRAST_RATIO:
+        return None
+    detail = f'"{_words(e)}" has a contrast of about {ratio:.1f} to 1. It should be at least 4.5, or 3 for large text.'
+    return Finding("low-contrast", _words(e), detail, e.box.scaled(scale))
+
+
+def _keyboard(screen: Screen, image: Image.Image, scale: float) -> list[Finding]:
+    """Maestro leaves out what the keyboard covers, so a hidden field shows as no field in use at all."""
+    if screen.keyboard_top is None:
+        return []
+    fields = [e for e in screen.elements if e.focused]
+    if any(screen.keyboard_top - e.box.y1 >= MIN_FIELD_IN_VIEW * e.box.height for e in fields):
+        return []
+    name = fields[0].name if fields else ""
+    box = fields[0].box.scaled(scale) if fields else Box(0, screen.keyboard_top * scale, image.width, image.height)
+    return [Finding("keyboard-covers", name, "The keyboard is open, but the field being typed in is not in view.", box)]
 
 
 def _visible_texts(screen: Screen) -> list[Element]:
@@ -153,6 +196,6 @@ def _targets(screen: Screen, scale: float, density: float) -> list[Finding]:
 
 def _is_clipped(e: Element, screen: Screen) -> bool:
     """Whether the edge of the screen or of a scrolling area hides part of the button."""
-    frames = [Box(0, 0, screen.width, screen.height)]
+    frames = [Box(0, 0, screen.width, screen.bottom)]
     frames += [f.box for f in scroll_areas(e, screen)]
     return any(e.box.y1 <= f.y1 or e.box.y2 >= f.y2 - 1 or e.box.x1 < f.x1 or e.box.x2 > f.x2 for f in frames)

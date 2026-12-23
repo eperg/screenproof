@@ -24,6 +24,7 @@ BODY = PAGE_WIDTH - 2 * MARGIN
 SHOT_HEIGHT = 92
 SHOT_WIDTH = 78
 MAX_SCREENS = 40
+GROUPED = ("cut-off", "no-name", "low-contrast", "untranslated")  # shown together when on the same screen
 WIDE_VIEW = 0.45  # share of a wide screen printed round a fault
 PICTURE_PIXELS = 1100
 
@@ -44,6 +45,7 @@ def build(folder: Path, results: dict, target: Path) -> Path:
     pdf.footer_text = f"{results['app']}, checked with {results['tool']}"
     pdf.add_font("Body", "", FONTS / "DejaVuSans.ttf")
     pdf.add_font("Body", "B", FONTS / "DejaVuSans-Bold.ttf")
+    pdf.set_text_shaping(True)  # joins Arabic letters and puts them in the right order
     pdf.set_title(f"{results['app']} test report")
     pdf.set_margins(MARGIN, MARGIN, MARGIN)
     pdf.set_auto_page_break(True, 18)
@@ -52,6 +54,7 @@ def build(folder: Path, results: dict, target: Path) -> Path:
     _cover(pdf, results, groups)
     _personas(pdf, results)
     _tests(pdf, results)
+    _explored(pdf, results)
     _issues(pdf, folder, results, groups)
     _small_points(pdf, [f for f in results["findings"] if f["severity"] == "low" and f["kind"] != "review"], results)
     _dismissed(pdf, results.get("dismissed", []))
@@ -67,7 +70,7 @@ def group_findings(findings: list[dict]) -> list[list[dict]]:
     for finding in findings:
         if finding["severity"] == "low" and finding["kind"] != "review":
             continue
-        same = (finding["screen"], finding["kind"]) if finding["kind"] in ("cut-off", "no-name") else finding["id"]
+        same = (finding["screen"], finding["kind"]) if finding["kind"] in GROUPED else finding["id"]
         groups.setdefault(same, []).append(finding)
     return sorted(groups.values(), key=lambda g: LEVEL_ORDER[g[0]["severity"]])
 
@@ -166,7 +169,7 @@ def _tests(pdf: FPDF, results: dict) -> None:
                  new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         if test["failure"]:
             pdf.set_x(MARGIN + 18)
-            where = f"Stopped at {test['steps'][-1]['label']}. " if test["steps"] else ""
+            where = f"Stopped at {test['steps'][-1]['label']}. " if test["steps"] and not test.get("explored") else ""
             _paragraph(pdf, where + test["failure"], RED, 9, width=BODY - 18)
             pdf.set_x(MARGIN)
         pdf.set_draw_color(*LINE)
@@ -174,8 +177,40 @@ def _tests(pdf: FPDF, results: dict) -> None:
         pdf.ln(2.5)
 
 
+def explored_lines(test: dict) -> list[str]:
+    """What the explorer did and, as important, what it did not."""
+    seen, about = len({s["screen"] for s in test["steps"] if s["screen"]}), test["explored"]
+    lines = [f"Saw {seen} screen{'' if seen == 1 else 's'} in {about['taps']} taps. {about['why_it_ended']}"]
+    if about["left_alone"]:
+        lines.append("Not tapped, because of what they may do: " + ", ".join(about["left_alone"]) + ".")
+    if about["unnamed"]:
+        lines.append(f"Not tapped, because they have no name: {about['unnamed']}.")
+    if about.get("covered"):
+        lines.append(f"Not tapped, because another button covers them: {about['covered']}.")
+    if about["opened_other_apps"]:
+        lines.append("Opened another app, which was not checked: " + ", ".join(about["opened_other_apps"]) + ".")
+    if about["not_reached"]:
+        lines.append(f"Seen but not tried, because the app had moved on or the way back was lost: {about['not_reached']}.")
+    return lines
+
+
+def _explored(pdf: FPDF, results: dict) -> None:
+    tests = [t for t in results["tests"] if t.get("explored")]
+    if not tests:
+        return
+    names = {p["id"]: p["name"] for p in results.get("personas", [])}
+    _heading(pdf, "What the explorer did", 45)
+    for test in tests:
+        person = names.get(test.get("persona"))
+        if person:
+            _paragraph(pdf, f"As {person}", style="B")
+        for line in explored_lines(test):
+            _paragraph(pdf, line, size=9)
+        pdf.ln(2)
+
+
 def _issues(pdf: FPDF, folder: Path, results: dict, groups: list[list[dict]]) -> None:
-    _heading(pdf, "Problems found", 60 if groups else 30)
+    _heading(pdf, "Problems found", SHOT_HEIGHT + 24 if groups else 30)
     if not groups:
         _paragraph(pdf, "None of the checks found a problem on the screens these tests visited.")
         return
@@ -289,6 +324,9 @@ def _limits(pdf: FPDF, results: dict) -> None:
         lines.append("Personas change the phone's settings only. They cannot judge wording, prices or whether a screen makes "
                      "sense. A failed test can mean that the flow needs to scroll on a smaller or fuller screen.")
         lines.append(STATE_WARNING)
+    lines += results.get("value_notes", [])
+    if any(t.get("explored") for t in results["tests"]):
+        lines.append("The explorer does not type anything, and does not judge what it reads.")
     if any(not t["checked_every_step"] for t in results["tests"]):
         lines.append("Some tests pass values between steps, so only their last screen was checked.")
     if not results.get("reviewer"):

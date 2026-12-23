@@ -21,6 +21,8 @@ tbody th small{display:block;font-weight:400;color:var(--grey)}
 .shot{position:relative;display:block;width:150px;border:1px solid var(--line)}
 .shot img{display:block;width:100%}.shot i{position:absolute;box-sizing:border-box;border:2px solid var(--red)}
 .shot:focus-visible{outline:3px solid #1f5fbf}
+.grid{display:flex;flex-wrap:wrap;gap:20px;margin:0;padding:16px;list-style:none}.grid li{width:152px}
+.grid b{display:block;height:36px;overflow:hidden;font-size:12px}
 .note{display:block;margin-top:4px;font-size:12px;color:var(--grey)}.bad{color:var(--red);font-weight:600}
 """
 
@@ -55,11 +57,24 @@ def _marks(findings: list[dict]) -> dict[str, list[dict]]:
 
 
 def _test(name: str, runs: list[dict], names: dict, screens: dict, marks: dict) -> str:
+    if any(run.get("explored") for run in runs):
+        return "".join(_gallery(name, run, names[run.get("persona")], screens, marks) for run in runs)
     longest = max((run["steps"] for run in runs), key=len)
     heads = "".join(f"<th scope=col>{number}. {escape(step['label'])}</th>" for number, step in enumerate(longest, 1))
     rows = "".join(_lane(run, names[run.get("persona")], screens, marks) for run in runs)
     return (f"<h2>{escape(name)}</h2><div class=map><table><thead><tr><td></td>{heads}</tr></thead>"
             f"<tbody>{rows}</tbody></table></div>")
+
+
+def _gallery(name: str, run: dict, person: dict, screens: dict, marks: dict) -> str:
+    """The explorer takes a different path each time, so its screens are shown once each, in the order they were found."""
+    first: dict[str, dict] = {}
+    for step in run["steps"]:
+        if step["screen"]:
+            first.setdefault(step["screen"], step)
+    cells = "".join(f"<li><b>{escape(step['label'])}</b>{_shot(step, screens[key], marks)}</li>" for key, step in first.items())
+    who = f", as {escape(person['name'])}" if person["settings"] else ""
+    return f"<h2>{escape(name)}{who}</h2><p>{escape(person['settings'])}</p><ul class='map grid'>{cells}</ul>"
 
 
 def _lane(run: dict, person: dict, screens: dict, marks: dict) -> str:
@@ -80,12 +95,16 @@ def _cell(step: dict, screen: dict | None, is_same: bool, marks: dict) -> str:
         return f"<td>{failed}</td>"
     if is_same:
         return f"<td><span class=note>Same screen, {screen['id']}</span>{failed}</td>"
+    return f"<td>{_shot(step, screen, marks)}{failed}</td>"
+
+
+def _shot(step: dict, screen: dict, marks: dict) -> str:
     found = marks.get(screen["id"], [])
     boxes = "".join(_box(m, screen) for m in found if m["box"])
     count = f", <span class=bad>{len(found)} found</span>" if found else ""
-    return (f'<td><a class=shot href="{escape(screen["file"])}"><img loading=lazy src="{escape(screen["file"])}" '
+    return (f'<a class=shot href="{escape(screen["file"])}"><img loading=lazy src="{escape(screen["file"])}" '
             f'alt="Screen {screen["id"]} after {escape(step["label"])}">{boxes}</a>'
-            f"<span class=note>{screen['id']}{count}</span>{failed}</td>")
+            f"<span class=note>{screen['id']}{count}</span>")
 
 
 def _box(mark: dict, screen: dict) -> str:

@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from .personas import STATE_WARNING, screen_of, seen_as
-from .report import LEVEL_ORDER
+from .report import LEVEL_ORDER, explored_lines
 
 EVERYONE = {"id": None, "name": "All tests", "about": "", "settings": "", "notes": []}
 WEB = {**EVERYONE, "name": "Web tests"}
@@ -22,6 +22,7 @@ def build(folder: Path, results: dict, target: Path) -> Path:
     for person in people(results):
         lines += _person(person, results)
     lines += _faults(folder, results)
+    lines += [f"- {_plain(note)}" for note in results.get("value_notes", [])] + [""] if results.get("value_notes") else []
     lines += ["## How this was written", "",
               "From the recorded steps and automatic checks. Each person is a set of phone settings, not an AI or a real tester.",
               *([STATE_WARNING] if results.get("personas") else []),
@@ -54,6 +55,8 @@ def _person(person: dict, results: dict) -> list[str]:
 
 
 def _journey(test: dict) -> list[str]:
+    if test.get("explored"):
+        return [f"- **{_plain(test['name'])}:** {_plain(' '.join(explored_lines(test)))}"]
     done = sum(s["ok"] for s in test["steps"])
     if test["ok"]:
         return [f"- **{_plain(test['name'])}:** finished all {test['steps_total']} steps in {test['seconds']} s."]

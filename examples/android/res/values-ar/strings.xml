@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="account">حسابي</string>
+  <string name="booking">تذوق الشاي</string>
+  <string name="settings">الإعدادات</string>
+  <string name="sign">تسجيل الدخول</string>
+  <string name="help">مساعدة</string>
+  <string name="delete">حذف الحساب</string>
+  <string name="pay">ادفع الآن</string>
+  <string name="website">زيارة موقعنا</string>
+  <string name="credit">الرصيد المتاح</string>
+  <string name="use">الرصيد القابل للاستخدام</string>
+  <string name="note">الرصيد صالح لمدة عام</string>
+  <string name="fixed1">الطلبات</string>
+  <string name="fixed2">الأخبار</string>
+  <string name="fixed3">ملخص الأسبوع</string>
+  <string name="email">البريد الإلكتروني</string>
+  <string name="tasting">تذوق ستة أنواع</string>
+  <string name="gifts">بطاقات الهدايا</string>
+</resources>
