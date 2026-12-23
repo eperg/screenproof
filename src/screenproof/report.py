@@ -11,6 +11,7 @@ from fpdf.enums import XPos, YPos
 from PIL import Image
 
 from . import annotate
+from .personas import STATE_WARNING, seen_as
 
 FONTS = Path(__file__).parent / "fonts"
 INK, GREY, PALE, LINE = (28, 32, 38), (96, 104, 114), (244, 245, 247), (214, 218, 223)
@@ -49,9 +50,10 @@ def build(folder: Path, results: dict, target: Path) -> Path:
     pdf.add_page()
     groups = group_findings(results["findings"])
     _cover(pdf, results, groups)
-    _tests(pdf, results["tests"])
+    _personas(pdf, results)
+    _tests(pdf, results)
     _issues(pdf, folder, results, groups)
-    _small_points(pdf, [f for f in results["findings"] if f["severity"] == "low" and f["kind"] != "review"])
+    _small_points(pdf, [f for f in results["findings"] if f["severity"] == "low" and f["kind"] != "review"], results)
     _dismissed(pdf, results.get("dismissed", []))
     _limits(pdf, results)
     _screens(pdf, folder, results["screens"])
@@ -122,9 +124,32 @@ def _cover(pdf: FPDF, results: dict, groups: list) -> None:
         _paragraph(pdf, results["summary"])
 
 
-def _tests(pdf: FPDF, tests: list[dict]) -> None:
+def _personas(pdf: FPDF, results: dict) -> None:
+    if not results.get("personas"):
+        return
+    _heading(pdf, "Personas", 45)
+    _paragraph(pdf, "Each test was run once for each person below, with the phone set up their way. "
+                    "They are phone settings, not AI or real testers.", GREY, 9)
+    pdf.ln(2)
+    for person in results["personas"]:
+        if pdf.get_y() > pdf.h - 45:
+            pdf.add_page()
+        tests = [t for t in results["tests"] if t["persona"] == person["id"]]
+        faults = sum(person["id"] in f["seen_by"] and f["kind"] != "failed-step" and f["severity"] != "low"
+                     for f in results["findings"])
+        _paragraph(pdf, f"{person['name']}: {sum(t['ok'] for t in tests)} of {len(tests)} tests passed, "
+                        f"{faults} fault{'' if faults == 1 else 's'} seen", style="B")
+        _paragraph(pdf, f"{person['about']} Phone set to {person['settings']}.".strip(), size=9)
+        for note in person["notes"]:
+            _paragraph(pdf, note, AMBER, 9)
+        pdf.ln(2)
+
+
+def _tests(pdf: FPDF, results: dict) -> None:
     _heading(pdf, "Tests")
-    for test in tests:
+    names = {p["id"]: p["name"] for p in results.get("personas", [])}
+    for test in results["tests"]:
+        person = names.get(test.get("persona"))
         if pdf.get_y() > pdf.h - 36:
             pdf.add_page()
         done = sum(s["ok"] for s in test["steps"])
@@ -133,7 +158,8 @@ def _tests(pdf: FPDF, tests: list[dict]) -> None:
         pdf.cell(18, 6, "Pass" if test["ok"] else "Fail")
         pdf.set_text_color(*INK)
         pdf.set_font("Body", size=10)
-        pdf.multi_cell(BODY - 18 - 48, 6, test["name"], align="L", new_x=XPos.RIGHT, new_y=YPos.TOP, max_line_height=6)
+        title = f"{test['name']}, as {person}" if person else test["name"]
+        pdf.multi_cell(BODY - 18 - 48, 6, title, align="L", new_x=XPos.RIGHT, new_y=YPos.TOP, max_line_height=6)
         pdf.set_text_color(*GREY)
         pdf.set_font("Body", size=8.5)
         pdf.cell(48, 6, f"{done} of {test['steps_total']} steps, {test['seconds']} s", align="R",
@@ -155,10 +181,10 @@ def _issues(pdf: FPDF, folder: Path, results: dict, groups: list[list[dict]]) ->
         return
     screens = {s["id"]: s for s in results["screens"]}
     for number, group in enumerate(groups, 1):
-        _issue(pdf, folder, number, group, screens.get(group[0]["screen"]))
+        _issue(pdf, folder, number, group, screens.get(group[0]["screen"]), results)
 
 
-def _issue(pdf: FPDF, folder: Path, number: int, group: list[dict], screen: dict | None) -> None:
+def _issue(pdf: FPDF, folder: Path, number: int, group: list[dict], screen: dict | None, results: dict) -> None:
     first = group[0]
     if pdf.get_y() + (SHOT_HEIGHT if screen else 20) + 6 > pdf.h - 18:
         pdf.add_page()
@@ -188,6 +214,9 @@ def _issue(pdf: FPDF, folder: Path, number: int, group: list[dict], screen: dict
         others = sorted({s for f in group for s in f["also_on"]})
         also = f" Also seen on {len(others)} other screen{'s' if len(others) != 1 else ''}." if others else ""
         _paragraph(pdf, f"Screen {screen['id']}, in \"{screen['test']}\" after: {screen['step']}.{also}", GREY, 8.5, width=width)
+    people = seen_as(first, results)
+    if people and len(group) == 1:
+        _paragraph(pdf, people, GREY, 8.5, width=width)
     if first["source"] == "review":
         _paragraph(pdf, "Found by the reviewer, not by an automatic check.", GREY, 8.5, width=width)
     pdf.set_left_margin(MARGIN)
@@ -227,13 +256,14 @@ def _small(path: Path, pixels: int = PICTURE_PIXELS, view: tuple[int, int, int, 
     return out
 
 
-def _small_points(pdf: FPDF, findings: list[dict]) -> None:
+def _small_points(pdf: FPDF, findings: list[dict], results: dict) -> None:
     if not findings:
         return
     _heading(pdf, "Smaller points")
     for finding in findings:
         name = f'"{finding["text"]}"' if finding["text"] else "A button with no name"
-        _paragraph(pdf, f"{finding['screen']}  {finding['title']}: {name}. {finding['detail']}", size=9)
+        _paragraph(pdf, f"{finding['screen']}  {finding['title']}: {name}. {finding['detail']} "
+                        f"{seen_as(finding, results)}".rstrip(), size=9)
         pdf.ln(1.2)
 
 
@@ -255,6 +285,10 @@ def _limits(pdf: FPDF, results: dict) -> None:
                      "because Maestro does not say which items can be tapped.")
     if results.get("web_width_estimated"):
         lines.append("The browser could not be asked for its width, so some red boxes on web pages may be off target.")
+    if results.get("personas"):
+        lines.append("Personas change the phone's settings only. They cannot judge wording, prices or whether a screen makes "
+                     "sense. A failed test can mean that the flow needs to scroll on a smaller or fuller screen.")
+        lines.append(STATE_WARNING)
     if any(not t["checked_every_step"] for t in results["tests"]):
         lines.append("Some tests pass values between steps, so only their last screen was checked.")
     if not results.get("reviewer"):
@@ -270,7 +304,7 @@ def _screens(pdf: FPDF, folder: Path, screens: list[dict]) -> None:
     pdf.add_page()
     _heading(pdf, "Screens checked")
     if len(screens) > MAX_SCREENS:
-        _paragraph(pdf, f"The first {MAX_SCREENS} of {len(screens)}. The rest are in the screens folder.", GREY, 9)
+        _paragraph(pdf, f"The first {MAX_SCREENS} of {len(screens)}. The rest are in map.html.", GREY, 9)
         pdf.ln(2)
     is_wide = any(s["width"] > s["height"] for s in screens)
     columns, high = (2, 58) if is_wide else (4, 78)

@@ -25,7 +25,7 @@ If `uv` is missing, use an installed `screenproof` command. If neither exists, t
 2. **Find the flows.** Look for `.maestro/` or other Maestro `.yaml` files. If there are none, read the app's code, write a few short flows for its main journeys, and show the user what they cover. A flow named with a leading `_` is a sub-flow and is not run by itself.
 3. **Check where the app points.** Flows tap real buttons. Confirm that the app uses a local or test back end and made-up accounts. If it might use live data, stop and ask.
 4. **Start what is needed.** The user's emulator, simulator or local web server must be running. Web flows have a `url:` header and need no device.
-5. **Run.** `screenproof test <flows> --app-name "<name>"`. Pass variables with `-e NAME=VALUE`. If several devices are on, add `--device <id>`.
+5. **Run.** `screenproof test <flows> --app-name "<name>"`. Pass variables with `-e NAME=VALUE`. If several devices are on, add `--device <id>`. To see how the app copes with large text, dark mode and a small phone, add `--persona all`; this uses no AI but repeats every flow for each persona, so check first that the flows are safe to repeat and start with `clearState: true`. Compare the pictures before saying that a fault comes from a persona's settings.
 6. **Review.** Open `results.json` and look at every picture in `screens/`, not just those with findings. The checks measure position and pixels. They cannot tell whether a screen makes sense.
    - Dismiss a finding only when the picture shows it is wrong, and give the reason. The usual false alarm is a list row passing under a floating bar.
    - Add what the checks missed: wrong or contradictory information, confusing wording, missing prices or dates, poor contrast, broken images, unclear errors.
@@ -44,7 +44,7 @@ If `uv` is missing, use an installed `screenproof` command. If neither exists, t
 
 8. **Build the PDF again.** `screenproof report <results folder> --review <results folder>/review.json`
 9. **Check the marked pictures** in `marked/`. If a rectangle is off target, correct its `box` and repeat step 8.
-10. **Report back.** Say how many tests passed, list the main faults, say what was not tested, and give the full path of the PDF.
+10. **Report back.** Say how many tests passed, list the main faults, say what was not tested, and give the full paths of the PDF, `report.md` and `map.html`. If personas were used, say which faults only some of them met.
 
 ## Rules
 

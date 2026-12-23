@@ -12,6 +12,8 @@
 ## What you get
 
 - **A PDF report** with test results, each fault on its own screenshot, and a gallery of every screen checked.
+- **A written report**, `report.md`, saying how far each persona got and which faults they met.
+- **A screen map**, `map.html`, showing every step from left to right with one row for each persona. It opens in any browser and works offline.
 - **The marked screenshots** as separate files, with the originals kept unmarked.
 - **`results.json`** for your own scripts.
 
@@ -98,10 +100,47 @@ One of its two tests fails on purpose, so you can see how a failure is reported.
 | `-e NAME=VALUE` | Pass a variable to the flows. Repeat for more. |
 | `--platform android` or `ios` | Choose the kind of device when both are running. |
 | `--device ID` | Choose one device. |
+| `--persona ID` | Run the flows as this persona. Repeat for more, or use `all`. |
+| `--personas-file FILE` | Use your own personas from a YAML file. |
 | `--out FOLDER` | Choose the results folder. It must be empty. |
 | `--fail-on-faults` | Exit with 1 for faults of high or medium severity, not only failed tests. |
 
 Exit codes: `0` passed, `1` a test failed, `2` ScreenProof could not run or had to stop early.
+
+## Personas
+
+A persona runs your flows on a phone set up the way a particular person uses it. **No AI model is involved**, so it costs nothing beyond the time to run the flows again.
+
+```bash
+screenproof test .maestro --app-name "My App" --persona all
+```
+
+| Persona | Text size | Mode | Screen |
+|---|---|---|---|
+| `alex` | Normal | Light | The phone's own |
+| `margaret` | 1.3 times | Light | Small, 360 x 640 dp |
+| `sam` | Normal | Dark | The phone's own |
+| `joan` | 2 times | Light | The phone's own |
+
+The reports say who met each fault, for example *"Seen as Joan. Not seen as Alex."* To add your own, write a file and pass it with `--personas-file`:
+
+```yaml
+- id: omar
+  name: Omar
+  about: Uses an older phone with larger text.
+  text_size: 1.5        # 0.8 to 2.0
+  theme: dark           # light or dark
+  screen: [360, 740]    # width and height in dp, Android only
+```
+
+Good to know:
+
+- Each persona runs every flow from the start, so four personas take about four times as long. Flows must be safe to repeat.
+- Personas share one phone, one after another. Start flows with `launchApp` and `clearState: true` so that each persona begins at the same place. Otherwise a fault may look like one persona's when it only depends on where the last one finished.
+- A persona changes settings only. It does not explore, and it cannot notice a wrong price or confusing wording.
+- A flow can fail on a small screen or with large text because the next button is further down. Use `scrollUntilVisible` in flows that you run as personas.
+- Settings are put back when the run ends, fails or is stopped with Ctrl+C. They cannot be put back if the phone is disconnected or the program is killed outright. Use an emulator or simulator, not your own phone.
+- A simulator's screen cannot be resized, so `screen` is skipped on iOS and the report says so. Physical iPhones and web flows are not supported.
 
 ## What it checks
 
