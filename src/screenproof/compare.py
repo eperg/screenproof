@@ -143,7 +143,7 @@ def _stays_small(folder: Path, screen: dict, pairs: list, reported: set[str]) ->
         before, after = _letter_height(folder, other_screen, other["box"]), _letter_height(folder, screen, item["box"])
         if before and after:
             compared += 1
-            if after / before < GROWTH:
+            if after / before < GROWTH and not _ios_box_grew(other_screen, other["box"], screen, item["box"]):
                 fixed.append(item)
     new = [t for t in fixed if t["text"] not in reported]
     if len(new) < MIN_FIXED or len(fixed) < compared * MOSTLY:
@@ -154,6 +154,13 @@ def _stays_small(folder: Path, screen: dict, pairs: list, reported: set[str]) ->
     box = [*(min(b[i] for b in boxes) for i in (0, 1)), *(max(b[i] for b in boxes) for i in (2, 3))]
     return Seen("fixed-text", new[0]["text"], f"{len(fixed)} of {compared} pieces of text stayed the same size, such as {names}.",
                 screen, box)
+
+
+def _ios_box_grew(before: dict, old: list[int], after: dict, new: list[int]) -> bool:
+    """An iPhone counts a row's icon as part of its words. The icon hides the letters' growth, but the box shows it."""
+    if after.get("platform") != "ios":
+        return False
+    return any((new[i + 2] - new[i]) / after["density"] >= GROWTH * (old[i + 2] - old[i]) / before["density"] for i in (0, 1))
 
 
 def _letter_height(folder: Path, screen: dict, box: list[int]) -> float | None:

@@ -165,3 +165,9 @@ def test_another_language_is_not_said_to_be_free_of_a_fault():
               {"id": "g", "name": "Greta", "language": "de"}]
     assert seen_as({"seen_by": {"a": {}}}, {"personas": people}) == "Seen as Alex. Not seen as Joan."
     assert seen_as({"seen_by": {"g": {}}}, {"personas": people}) == "Seen as Greta."
+
+
+@pytest.mark.parametrize("platform, box, grew", [("ios", [0, 0, 140, 40], True), ("ios", [0, 0, 100, 40], False), ("android", [0, 0, 140, 40], False)])
+def test_an_iphone_row_that_grew_around_its_icon_is_not_fixed_text(platform, box, grew):
+    before, after = {"density": 2}, {"density": 2, "platform": platform}
+    assert compare._ios_box_grew(before, [0, 0, 100, 40], after, box) is grew
