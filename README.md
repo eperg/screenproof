@@ -45,13 +45,38 @@ The command does not use an AI model and needs no account.
 
 ## Use
 
-Start your emulator or simulator with the app installed, then:
+Run ScreenProof from your app's project folder, through Claude Code or in the terminal. It tests the running app, not the source code, so an Android or iOS app must be installed on a running emulator, simulator or device. A web app needs only its site running.
+
+### With Claude Code
+
+Install the plugin, open Claude Code in your project folder (in the terminal, or the Code tab of the desktop app) and ask:
+
+> Start the emulator, install the app, test it with ScreenProof and give me the PDF.
+
+Claude can start the emulator and install your build. If the project has no Maestro flows, it writes some for the main journeys. It then runs them, reviews the screenshots and builds the report. An ordinary Claude chat cannot do this, because it has no access to your project or emulator.
+
+### In the terminal
+
+Install the command, then start your emulator or simulator with the app installed. ScreenProof does not start it for you.
 
 ```bash
+cd path/to/your-app
 screenproof test .maestro --app-name "My App"
 ```
 
-Results go to `screenproof-results/<date and time>/`. To try it without an app, use the demo shop in this repository, which has faults on purpose:
+`.maestro` is the folder of Maestro flows in your project. Use your own path if they are elsewhere. This route needs flows that already exist.
+
+| Problem | What to do |
+|---|---|
+| `No matching device is switched on` | Start an emulator or simulator, then run the command again. |
+| Java is missing | Install Java 17 or later and set `JAVA_HOME`. |
+| Anything else about the set-up | Run `screenproof doctor` to see what is missing. |
+
+Results go to `screenproof-results/<date and time>/` in the folder you ran it from.
+
+### Try the demo
+
+To try it without an app, use the demo shop in this repository, which has faults on purpose:
 
 ```bash
 git clone https://github.com/eperg/screenproof && cd screenproof
@@ -65,6 +90,8 @@ uv run screenproof test examples/web --app-name "Harbour Tea"
 ```
 
 One of its two tests fails on purpose, so you can see how a failure is reported.
+
+### Options
 
 | Option | Purpose |
 |---|---|
