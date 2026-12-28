@@ -1,7 +1,7 @@
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
-from screenproof import screen
+from screenproof import pixels, screen
 from screenproof.checks import MAX_OVERLAPS, check_screen, check_with_doubt
 from screenproof.checks import words_on as screen_words
 
@@ -157,3 +157,15 @@ def test_says_when_too_many_overlaps_were_left_out(canvas, pairs, is_unsure):
     findings, unsure = check_with_doubt(parsed, image, 2.625)
     assert unsure is is_unsure
     assert ("overlap" in {f.kind for f in findings}) is not is_unsure
+
+
+def test_heavy_dots_of_a_bold_font_are_seen(canvas):
+    image, write = canvas
+    box = write(100, 300, "norma se")
+    draw = ImageDraw.Draw(image)
+    small = max(p.height for p in pixels.components(pixels.ink_mask(image, screen.Box(*box))))
+    size, foot = round(small * 0.46), 300 + max(p.y2 for p in pixels.components(pixels.ink_mask(image, screen.Box(*box))))
+    for n in range(3):
+        left = box[2] + 6 + n * (size + 4)
+        draw.ellipse((left, foot - size, left + size - 1, foot - 1), fill="black")
+    assert found(image, node([*box[:2], box[2] + 60, box[3]], "norma sees more")) == [("cut-off", "norma sees more")]

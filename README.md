@@ -7,7 +7,7 @@
 
 [Maestro](https://maestro.dev) tells you whether a button could be tapped. It does not tell you that the button's label was cut in half. ScreenProof runs the Maestro flows you already have, looks at each screen they pass through, and reports text that is cut off, overlapping, spilling out of its box or running off the edge.
 
-![A demo shop page with four layout faults marked in red](docs/images/marked.png)
+![A demo tea shop in a browser, with four layout faults marked in red](docs/images/marked.png)
 
 ## What you get
 
@@ -18,7 +18,7 @@
 - **The marked screenshots** as separate files, with the originals kept unmarked.
 - **`results.json`** for your own scripts.
 
-![Pages from a ScreenProof report](docs/images/report.png)
+![Two pages of a ScreenProof report: the test results, and each fault on its own screenshot](docs/images/report.png)
 
 ## Requirements
 
@@ -125,6 +125,8 @@ screenproof report screenproof-results/<new run> --since screenproof-results/<ea
 ```
 
 This adds `follow-up.pdf` to the new run's folder. It says which faults are still there, which are new, and which were not seen this time. A fault on a screen that the new run did not reach is listed as "Not checked", not as fixed. [What each word means, and how to add your own notes](docs/follow-up.md).
+
+![Two pages of a follow-up report: what was wrong before and now, and pictures side by side](docs/images/follow-up.png)
 
 ## Exploring without a flow
 

@@ -1,5 +1,10 @@
 # Changes
 
+## 0.7.1
+
+- Text cut short in a bold or heavy font is now found. Before, its dots could be taken for something else.
+- The demo shop has a new design, with the same faults on purpose, and the README has new pictures.
+
 ## 0.7.0
 
 - `screenproof report NEW --since EARLIER` also writes `follow-up.pdf`, a short report of what changed between two runs: the tests, each fault before and now, and pictures side by side.

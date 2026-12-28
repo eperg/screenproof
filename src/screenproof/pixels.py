@@ -14,6 +14,7 @@ PLAIN_BACKGROUND = 0.4  # share of the box in one colour
 NOT_BACKGROUND = 1.08
 LEAST_LETTERS = 0.0005  # share of the box that the letters' own colour covers, at the very least
 LEAST_PIXELS = 10
+MAX_DOT = 0.5  # the size of a full stop beside a small letter. In a bold font it is almost half
 
 
 def ink_mask(image: Image.Image, box: Box) -> list[list[bool]] | None:
@@ -89,7 +90,7 @@ def ends_in_ellipsis(image: Image.Image, box: Box) -> bool:
     if not letters:
         return False
     tall = sorted(p.height for p in letters)[len(letters) // 2]
-    dots = sorted((p for p in parts if p.height <= tall * 0.4 and p.width <= tall * 0.4
+    dots = sorted((p for p in parts if p.height <= tall * MAX_DOT and p.width <= tall * MAX_DOT
                    and p.width <= p.height * 2 + 1 and p.height <= p.width * 2 + 1), key=lambda p: p.x1)
     for first in dots:
         run = _dot_run(first, dots, tall)
