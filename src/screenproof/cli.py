@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import __version__, changes, compare, explore, personas, report, screenmap, written
+from . import __version__, changes, compare, explore, followup, followup_pdf, personas, report, screenmap, written
 from .android import find_adb
 from .channel import is_address, is_local
 from .flows import FlowError, find_flows, load_flow
@@ -26,6 +26,7 @@ KNOWN_ERRORS = (FlowError, MaestroError, ReviewError, OSError, compare.ValuesErr
                 personas.PersonaError)
 EXIT_OK, EXIT_FAILED, EXIT_SETUP = 0, 1, 2
 REPORT_NAME, WRITTEN_NAME, MAP_NAME = "report.pdf", "report.md", "map.html"
+FOLLOW_UP_NAME = "follow-up.pdf"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -80,6 +81,8 @@ def _parser() -> argparse.ArgumentParser:
     again = commands.add_parser("report", help="build the reports again, with a review if you have one")
     again.add_argument("results", type=Path, help="results folder")
     again.add_argument("--review", type=Path, help="JSON file with findings to add and dismiss")
+    again.add_argument("--since", type=Path, metavar="EARLIER",
+                       help="an earlier results folder. Also writes a short report of what changed since then")
     again.set_defaults(action=_report)
 
     people = commands.add_parser("personas", help="list the personas")
@@ -203,7 +206,12 @@ def _report(arguments: argparse.Namespace) -> int:
     results = load_results(arguments.results)
     if arguments.review:
         results = apply_review(results, arguments.review)
+    # Compared first, so that a mistake in the review is found before any report is replaced.
+    follow_up = followup.compare(arguments.results, results, arguments.since) if arguments.since else None
     _write(arguments.results, results)
+    if follow_up:
+        path = followup_pdf.build(arguments.results, results, follow_up, arguments.results / FOLLOW_UP_NAME)
+        _say(f"Follow-up: {path.resolve()}\nIts rows: {(arguments.results / followup.ROWS_NAME).resolve()}")
     return EXIT_OK
 
 

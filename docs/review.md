@@ -34,6 +34,8 @@ screenproof report screenproof-results/<date and time> --review review.json
 
 `box` is `[left, top, right, bottom]` in pixels of the picture in `screens/`. Leave it out if the fault is the whole screen. `severity` is `high`, `medium` or `low`.
 
+`summary` can also be a list of short points. `also_checked` and `next_steps` are lists of sentences for the [follow-up report](follow-up.md), which can hold your notes on each fault too.
+
 ## Reviewing only what changed
 
 After the first review, run your tests again and then:

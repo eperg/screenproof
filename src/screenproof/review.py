@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 LEVELS = ("high", "medium", "low")
+LINES = ("not_tested", "also_checked", "next_steps")  # each a list of sentences
 
 
 class ReviewError(ValueError):
@@ -30,7 +31,7 @@ def apply_review(results: dict, path: Path) -> dict:
         raise ReviewError(f"Cannot read {path}: {error}") from error
     if not isinstance(review, dict):
         raise ReviewError("The review must be a JSON object with 'add' and 'dismiss' lists.")
-    for key in ("add", "dismiss", "not_tested"):
+    for key in ("add", "dismiss", *LINES):
         if not isinstance(review.get(key, []), list):
             raise ReviewError(f"'{key}' must be a list.")
     if not all(isinstance(item, dict) for item in [*review.get("add", []), *review.get("dismiss", [])]):
@@ -53,9 +54,15 @@ def apply_review(results: dict, path: Path) -> dict:
         "findings": [f for f in results["findings"] if f["id"] not in dismissed] + added,
         "dismissed": [{**known[i], "reason": reason} for i, reason in dismissed.items()],
         "reviewer": str(review.get("reviewer", "")),
-        "summary": str(review.get("summary", "")),
-        "not_tested": [str(line) for line in review.get("not_tested", [])],
+        "summary": _summary(review.get("summary", "")),
+        **{key: [str(line) for line in review.get(key, [])] for key in LINES},
+        "follow_up": review.get("follow_up", {}),  # read only when the run is compared with an earlier one
     }
+
+
+def _summary(given: object) -> str:
+    """One paragraph, or a line for each point of a list."""
+    return "\n".join(str(line) for line in given) if isinstance(given, list) else str(given)
 
 
 def _added(item: dict, number: int, screens: dict) -> dict:

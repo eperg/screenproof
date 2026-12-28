@@ -60,17 +60,24 @@ class Finding:
 
 
 def check_screen(screen: Screen, image: Image.Image, density: float | None = None) -> list[Finding]:
+    return check_with_doubt(screen, image, density)[0]
+
+
+def check_with_doubt(screen: Screen, image: Image.Image, density: float | None = None) -> tuple[list[Finding], bool]:
+    """The findings, and whether overlaps were left out because there were too many to be labels that collide."""
     if not screen.width:
-        return []
+        return [], False
     scale = image.width / screen.width
     texts = _visible_texts(screen)
     found = [f for t in texts for f in _check_text(t, screen, image, scale)]
-    found += _overlaps(screen, texts, image, scale)
+    overlaps = _overlaps(screen, texts, image, scale)
+    is_unsure = len(overlaps) > MAX_OVERLAPS
+    found += [] if is_unsure else overlaps
     found += [f for t in texts if (f := _contrast(t, screen, image, scale))]
     found += _keyboard(screen, image, scale)
     if screen.platform == "android":
         found += _targets(screen, scale, density or screen.width / DEFAULT_ANDROID_WIDTH_DP)
-    return found
+    return found, is_unsure
 
 
 def words_on(screen: Screen, image_width: int) -> list[dict]:
@@ -157,8 +164,7 @@ def _overlaps(screen: Screen, texts: list[Element], image: Image.Image, scale: f
              for e in texts if (box := visible_box(e, screen))]
     pairs = [(a, b, MIN_TEXT_OVERLAP) for i, a in enumerate(drawn) for b in drawn[i + 1:]]
     pairs += [(a, b, MIN_BUTTON_OVERLAP) for i, a in enumerate(buttons) for b in buttons[i + 1:]]
-    found = [f for a, b, least in pairs if (f := _overlap(a, b, least, screen, scale))]
-    return found if len(found) <= MAX_OVERLAPS else []
+    return [f for a, b, least in pairs if (f := _overlap(a, b, least, screen, scale))]
 
 
 def _overlap(a: Element, b: Element, least: float, screen: Screen, scale: float) -> Finding | None:

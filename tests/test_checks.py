@@ -2,7 +2,7 @@ import pytest
 from PIL import Image
 
 from screenproof import screen
-from screenproof.checks import check_screen
+from screenproof.checks import MAX_OVERLAPS, check_screen, check_with_doubt
 from screenproof.checks import words_on as screen_words
 
 from .conftest import node, tree
@@ -145,3 +145,15 @@ def test_the_iphone_status_bar_is_not_checked_as_part_of_the_app(canvas):
         parsed = screen.parse(tree(node(status, "No signal"), node(own, "Credit lasts"), platform=platform), False, image.size)
         assert [w["text"] for w in screen_words(parsed, image.width)] == expected
         assert [f.text for f in check_screen(parsed, image, 1) if f.kind == "low-contrast"] == expected
+
+
+@pytest.mark.parametrize("pairs, is_unsure", [(1, False), (MAX_OVERLAPS + 1, True)])
+def test_says_when_too_many_overlaps_were_left_out(canvas, pairs, is_unsure):
+    image, write = canvas
+    items = []
+    for n in range(pairs):
+        items += [node(write(100, 200 + 150 * n, f"First {n} words"), f"First {n} words"), node(write(160, 205 + 150 * n, f"Other {n} text"), f"Other {n} text")]
+    parsed = screen.parse(tree(*items), False, image.size)
+    findings, unsure = check_with_doubt(parsed, image, 2.625)
+    assert unsure is is_unsure
+    assert ("overlap" in {f.kind for f in findings}) is not is_unsure

@@ -88,6 +88,7 @@ def run(maestro: Maestro, flows: Sequence[Flow | Exploration], device: Device | 
         "devices": sorted({t["device"] for t in tests}),
         "stopped": stopped,
         "personas": records,
+        "values": [v.name for v in options.values],
         "value_notes": notes,
         "web_width_estimated": recorder.web_width_estimated,
         "tests": tests,
@@ -299,7 +300,8 @@ class _Recorder:
                              "density": (self._density(device) or 1) * scale,  # pixels of the picture per dp
                              "texts": [{**{k: v for k, v in t.items() if k != "lines"}, "text": self._clean(t["text"])}
                                        for t in words]})
-        for finding in checks.check_screen(parsed, image, self._density(device)):
+        found, self.screens[-1]["overlaps_unsure"] = checks.check_with_doubt(parsed, image, self._density(device))
+        for finding in found:
             if not checks.is_running_text(finding, words):
                 self._add(finding, screen_id, flow.name)
         if is_followed:

@@ -5,7 +5,7 @@ import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 from screenproof.maestro import StepOutcome
-from screenproof.report import FONTS
+from screenproof.paper import FONTS
 
 
 @pytest.fixture

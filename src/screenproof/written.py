@@ -16,7 +16,7 @@ def build(folder: Path, results: dict, target: Path) -> Path:
     lines = [f"# {_plain(results['app'])} test report", "",
              f"{results['date'][:10]}, {_plain(', '.join(results['devices']))}", ""]
     if results.get("summary"):
-        lines += [_plain(results["summary"]), ""]
+        lines += [part for line in results["summary"].splitlines() if line.strip() for part in (_plain(line), "")]
     if results["stopped"]:
         lines += [f"**The run stopped early.** {_plain(results['stopped'])}", ""]
     for person in people(results):

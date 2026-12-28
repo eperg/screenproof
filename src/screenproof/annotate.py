@@ -1,4 +1,4 @@
-"""Draws the red rectangles. The original pictures are never changed."""
+"""Draws the rectangles, red round a fault and green where one used to be. The original pictures are never changed."""
 
 from __future__ import annotations
 
@@ -6,11 +6,11 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-RED = (224, 0, 0)
+RED, GREEN = (224, 0, 0), (0, 140, 70)
 WHITE = (255, 255, 255)
 
 
-def mark(picture: Path, boxes: list[list[int]], target: Path) -> Path:
+def mark(picture: Path, boxes: list[list[int]], target: Path, colour: tuple[int, int, int] = RED) -> Path:
     with Image.open(picture) as original:
         image = original.convert("RGB")
     line = max(3, round(min(image.size) / 230))
@@ -18,7 +18,7 @@ def mark(picture: Path, boxes: list[list[int]], target: Path) -> Path:
     for box in boxes:
         x1, y1, x2, y2 = _around(box, image.size, line)
         draw.rectangle((x1 - 2, y1 - 2, x2 + 2, y2 + 2), outline=WHITE, width=2)
-        draw.rectangle((x1, y1, x2, y2), outline=RED, width=line)
+        draw.rectangle((x1, y1, x2, y2), outline=colour, width=line)
     target.parent.mkdir(parents=True, exist_ok=True)
     image.save(target)
     return target

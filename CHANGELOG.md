@@ -1,5 +1,11 @@
 # Changes
 
+## 0.7.0
+
+- `screenproof report NEW --since EARLIER` also writes `follow-up.pdf`, a short report of what changed between two runs: the tests, each fault before and now, and pictures side by side.
+- A fault counts as "not seen" only if the new run reached the same screen, at the same size and with the same settings. Only a reviewer can call it fixed.
+- A review can also hold `also_checked`, `next_steps` and `follow_up`, and its `summary` can be a list of points.
+
 ## 0.6.0
 
 - `screenproof explore ADDRESS --look-only` checks a live website. It opens links by their address, presses nothing, sends nothing, and leaves out analytics and adverts.
