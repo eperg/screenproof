@@ -47,8 +47,12 @@ If `uv` is missing, use an installed `screenproof` command. If neither exists, t
 ```
 
 8. **Build the PDF again.** `screenproof report <results folder> --review <results folder>/review.json`
+   If the user wants to know what changed or was fixed since an earlier run, add `--since <earlier results folder>`. This also writes `follow-up.pdf` and `follow-up.json`. Read `docs/follow-up.md` first. Then:
+   - Open `follow-up.json`. For each issue with the status `look`, `not-checked` or `not-seen`, compare the pictures of both runs.
+   - Under `follow_up` in `review.json`, mark an issue `fixed` only if you saw it or the user told you, and say in `now` how that is known. Never write down a check, a cost or a cause that you do not have evidence for.
+   - Make `summary` a list of three to five points, and fill in `also_checked`, `not_tested` and `next_steps`. Then build it again.
 9. **Check the marked pictures** in `marked/`. If a rectangle is off target, correct its `box` and repeat step 8.
-10. **Report back.** Say how many tests passed, list the main faults, say what was not tested, and give the full paths of the PDF, `report.md` and `map.html`. If personas were used, say which faults only some of them met.
+10. **Report back.** Say how many tests passed, list the main faults, say what was not tested, and give the full paths of the PDF, `report.md`, `map.html` and, if there is one, `follow-up.pdf`. If personas were used, say which faults only some of them met.
 
 ## Rules
 

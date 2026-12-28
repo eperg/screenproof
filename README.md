@@ -13,6 +13,7 @@
 
 - **A PDF report** with test results, each fault on its own screenshot, and a gallery of every screen checked.
 - **A written report**, `report.md`, saying how far each persona got and which faults they met.
+- **A follow-up report**, `follow-up.pdf`, when you compare a run with an earlier one. It shows what was wrong before, what is wrong now, and pictures of both.
 - **A screen map**, `map.html`, showing every step from left to right with one row for each persona. It opens in any browser and works offline.
 - **The marked screenshots** as separate files, with the originals kept unmarked.
 - **`results.json`** for your own scripts.
@@ -114,6 +115,16 @@ One of its two tests fails on purpose, so you can see how a failure is reported.
 | `--fail-on-faults` | Exit with 1 for faults of high or medium severity, not only failed tests. |
 
 Exit codes: `0` passed, `1` a test failed, `2` ScreenProof could not run or had to stop early.
+
+## Comparing with an earlier run
+
+Fix the faults, run the same tests again, and then:
+
+```bash
+screenproof report screenproof-results/<new run> --since screenproof-results/<earlier run>
+```
+
+This adds `follow-up.pdf` to the new run's folder. It says which faults are still there, which are new, and which were not seen this time. A fault on a screen that the new run did not reach is listed as "Not checked", not as fixed. [What each word means, and how to add your own notes](docs/follow-up.md).
 
 ## Exploring without a flow
 
@@ -223,6 +234,7 @@ Maestro does not say which items can be tapped on iOS and web, so the last two c
 - [Values that must agree](docs/values.md)
 - [How each check works](docs/checks.md)
 - [Adding your own findings to a report](docs/review.md)
+- [Comparing two runs](docs/follow-up.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)
 - [Changes](CHANGELOG.md)

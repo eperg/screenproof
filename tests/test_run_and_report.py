@@ -3,7 +3,7 @@ import json
 import pytest
 from PIL import Image
 
-from screenproof import annotate, cli, report
+from screenproof import annotate, cli, paper, report
 from screenproof.flows import load_flow
 from screenproof.maestro import Device, Maestro, MaestroError
 from screenproof.review import ReviewError, apply_review, load_results
@@ -137,7 +137,7 @@ def test_marking_works_at_the_edges(tmp_path, box):
 
 @pytest.mark.parametrize("box", [[0, 0, 10, 10], [1900, 1300, 2000, 1390], [100, 600, 1900, 700], [0, 0, 2000, 1390]])
 def test_wide_screens_are_shown_close_up_with_the_fault_in_view(box):
-    x1, y1, x2, y2 = report._view({"width": 2000, "height": 1390}, [box])
+    x1, y1, x2, y2 = paper.area({"width": 2000, "height": 1390}, [box])
     assert 0 <= x1 <= box[0] and 0 <= y1 <= box[1] and box[2] <= x2 <= 2000 and box[3] <= y2 <= 1390
 
 

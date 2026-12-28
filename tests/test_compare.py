@@ -3,8 +3,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 from screenproof import compare, pixels
 from screenproof.compare import Value, ValuesError, load_values, text_not_translated, text_that_stays_small, values_that_differ
+from screenproof.paper import FONTS
 from screenproof.personas import seen_as
-from screenproof.report import FONTS
 from screenproof.screen import Box
 
 BOX = [10, 10, 200, 40]
